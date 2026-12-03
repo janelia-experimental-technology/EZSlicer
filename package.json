@@ -1,7 +1,7 @@
 {
   "name": "ezslicer",
   "productName": "EZSlicer",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "private": true,
   "description": "Electron front end for the Python resin slicer backend.",
   "repository": {
