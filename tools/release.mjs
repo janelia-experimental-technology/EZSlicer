@@ -132,7 +132,8 @@ if (!flags.has("--skip-tests")) {
 function rewrite(file, transform) {
   const before = readFileSync(file, "utf8");
   const after = transform(before);
-  if (after === before) fail(`could not find the version in ${path.relative(root, file)}`);
+  // unchanged is fine when it already says this version (engine-rs/Cargo.toml can be ahead)
+  if (after === before && !before.includes(`"${version}"`)) fail(`could not find the version in ${path.relative(root, file)}`);
   writeFileSync(file, after);
 }
 
