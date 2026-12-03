@@ -15,3 +15,4 @@ launchers/*-shortcut-icon-*.ico
 
 # Written into packages at build time
 resin_slicer/BUILD.json
+engine-rs/target/

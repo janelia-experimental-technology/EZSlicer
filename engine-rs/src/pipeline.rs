@@ -1,0 +1,188 @@
+//! Parts in, printer file out (Python: pipeline.slice_to_file), on every core.
+//!
+//! Each layer is cut, has its supports stamped in, is coded for the printer file and (if asked)
+//! written as a PNG, all in parallel; this thread only puts the file together.
+
+use crate::config::{PrintConfig, SupportConfig};
+use crate::error::{EngineError, Result};
+use crate::formats::{ctb, goo};
+use crate::mesh::{Mesh, Transform};
+use crate::preview::pictures;
+use crate::slicing::{prepare_mesh, render_layer, PreparedMesh};
+use crate::supports::{self, planner, Plan};
+use rayon::prelude::*;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Ctb,
+    Goo,
+}
+
+impl Format {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s.trim_start_matches('.').to_ascii_lowercase().as_str() {
+            "ctb" => Ok(Format::Ctb),
+            "goo" => Ok(Format::Goo),
+            _ => Err(EngineError::config("output format must be 'goo' or 'ctb'")),
+        }
+    }
+}
+
+/// The parts, already placed (`preserve`: they're where they print, as Hangar sends them).
+pub struct Parts {
+    pub mesh: Mesh,
+    pub preserve: bool,
+    /// whole-plate move (translate only, when preserve)
+    pub transform: Transform,
+}
+
+pub struct Prepared {
+    pub prepared: PreparedMesh,
+    pub plan: Plan,
+    pub report: Option<planner::Report>,
+    pub model_lift: f64,
+}
+
+fn place(parts: &Parts, cfg: &PrintConfig, lift: f64) -> Result<PreparedMesh> {
+    let t = &parts.transform;
+    let mesh = if parts.preserve { parts.mesh.clone() } else { Transform { translate: [0.0; 3], ..*t }.apply(&parts.mesh) };
+    prepare_mesh(&mesh, cfg, lift + t.translate[2], (t.translate[0], t.translate[1]), parts.preserve)
+}
+
+/// Place the parts, raised on their supports, and plan the supports (or take the given plan).
+/// With nothing to stand on (no supports needed), the parts go back down onto the plate.
+pub fn prepare(
+    parts: &Parts,
+    cfg: &PrintConfig,
+    support: &SupportConfig,
+    given: Option<Plan>,
+    manual: &[[f64; 3]],
+    progress: &(dyn Fn(String) + Sync),
+    cancel: &AtomicBool,
+) -> Result<Prepared> {
+    cfg.validate()?;
+    support.validate()?;
+    let lift = if support.enabled { support.model_lift_mm } else { 0.0 };
+    let prepared = place(parts, cfg, lift)?;
+    progress(format!("prepared mesh: {} layers", prepared.layer_count));
+    if !support.enabled {
+        return Ok(Prepared { plan: Plan::empty(support), prepared, report: None, model_lift: 0.0 });
+    }
+    let (plan, report) = match given {
+        Some(p) => {
+            progress(format!("reusing {} previously generated supports", p.supports.len()));
+            (p, None)
+        }
+        None => {
+            progress("planning supports".into());
+            let (p, r) = planner::plan(&prepared, cfg, support, manual, progress, cancel)?;
+            (p, Some(r))
+        }
+    };
+    if !plan.has_geometry() && lift > 0.0 {
+        progress("no support structure generated; dropping model to build plate".into());
+        let prepared = place(parts, cfg, 0.0)?;
+        return Ok(Prepared { prepared, plan: Plan::empty(support), report, model_lift: 0.0 });
+    }
+    Ok(Prepared { prepared, plan, report, model_lift: lift })
+}
+
+pub struct SliceOutput {
+    pub layers: usize,
+    pub supports: usize,
+    pub material_ml: f64,
+    pub print_seconds: u32,
+}
+
+enum Coded {
+    Ctb(ctb::CtbLayer),
+    Goo(goo::GooLayer),
+}
+
+/// Cut every layer, stamp the supports, write the printer file (and the layer PNGs).
+pub fn slice(
+    p: &Prepared,
+    cfg: &PrintConfig,
+    format: Format,
+    output: &PathBuf,
+    preview_dir: Option<&PathBuf>,
+    preview_scale: u32,
+    progress: &(dyn Fn(String) + Sync),
+    cancel: &AtomicBool,
+) -> Result<SliceOutput> {
+    let n = p.prepared.layer_count;
+    progress(format!("writing {}", if format == Format::Ctb { "ctb" } else { "goo" }));
+    progress(format!("rendering layers with {} threads", rayon::current_num_threads()));
+    if let Some(dir) = preview_dir {
+        std::fs::create_dir_all(dir)?;
+    }
+    let done = AtomicUsize::new(0);
+    let interval = (n / 20).max(1);
+    let coded: Vec<Result<(Coded, u64)>> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EngineError::canceled());
+            }
+            let mut layer = render_layer(&p.prepared, cfg, i);
+            supports::stamp(&mut layer, cfg, &p.plan, i);
+            layer.normalize();
+            let on = layer.count_on();
+            if let Some(dir) = preview_dir {
+                std::fs::write(dir.join(format!("layer_{:05}.png", i + 1)), layer.to_png(preview_scale))?;
+            }
+            let c = match format {
+                Format::Ctb => Coded::Ctb(ctb::encode_layer(i, &layer, cfg)),
+                Format::Goo => Coded::Goo(goo::encode_layer(i, &layer, cfg)),
+            };
+            let k = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if k == 1 || k % interval == 0 {
+                progress(format!("writing layer {k}/{n}"));
+            }
+            Ok((c, on))
+        })
+        .collect();
+    let mut pixels_on = 0u64;
+    let mut ctb_layers = Vec::new();
+    let mut goo_layers = Vec::new();
+    for r in coded {
+        let (c, on) = r?;
+        pixels_on += on;
+        match c {
+            Coded::Ctb(l) => ctb_layers.push(l),
+            Coded::Goo(l) => goo_layers.push(l),
+        }
+    }
+    let material_mm3 = pixels_on as f64 * cfg.pixel_area_mm2() * cfg.layer_height_mm;
+    // the printer's preview pictures: the parts as placed (as the Python engine)
+    let tris = &p.prepared.mesh.triangles;
+    let bytes = match format {
+        Format::Ctb => ctb::write(cfg, &ctb_layers, material_mm3, &pictures(tris, &ctb::PREVIEW_SIZES)),
+        Format::Goo => goo::write(cfg, &goo_layers, material_mm3, &pictures(tris, &goo::PREVIEW_SIZES), &now_text()),
+    };
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, bytes)?;
+    Ok(SliceOutput { layers: n, supports: p.plan.supports.len(), material_ml: material_mm3 / 1000.0, print_seconds: cfg.estimate_print_seconds(n) })
+}
+
+/// "YYYY-MM-DD HH:MM:SS" (UTC) for the GOO header.
+fn now_text() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // civil from days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+}

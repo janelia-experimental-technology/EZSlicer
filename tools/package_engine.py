@@ -5,7 +5,8 @@
 The zip is plain Python (no packages to install) for any Python 3.10+, such as the embeddable
 build jET Hangar ships:
 
-    resin_slicer/            the engine (BUILD.json inside records version, commit, date)
+    ezslicer-engine.exe      the Rust engine (with --native): what jET Hangar 0.4+ runs, no Python
+    resin_slicer/            the Python engine (BUILD.json inside records version, commit, date)
     ezslicer_engine.py       starts it from any folder, with any Python (embeddable too)
     version.txt              first line = the bare version
     LICENSE
@@ -82,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default=str(ROOT / "dist"), help="output folder (default dist/)")
     parser.add_argument("--allow-dirty", action="store_true", help="package uncommitted work (not for releases)")
+    parser.add_argument("--native", help="the Rust engine to include (engine-rs/target/release/ezslicer-engine.exe)")
     args = parser.parse_args(argv)
 
     if not args.allow_dirty and git("status", "--porcelain", "--", "resin_slicer", "LICENSE"):
@@ -108,6 +110,11 @@ def main(argv: list[str] | None = None) -> int:
         zf.writestr("ENGINE.md", ENGINE_MD.format(version=ver))
         zf.write(ROOT / "LICENSE", "LICENSE")
         zf.write(ROOT / "ezslicer_engine.py", "ezslicer_engine.py")
+        if args.native:
+            native = Path(args.native)
+            if not native.is_file():
+                sys.exit(f"package_engine: no Rust engine at {native}")
+            zf.write(native, "ezslicer-engine.exe")
     checksum = sha256(zip_path)
     sha_path = zip_path.with_name(zip_path.name + ".sha256")
     sha_path.write_text(f"{checksum}  {zip_path.name}\n", encoding="ascii", newline="\n")

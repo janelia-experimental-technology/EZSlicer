@@ -1,0 +1,1268 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "EZSlicer engine",
+  "version": "1.0",
+  "description": "EZSlicer 0.3.4's headless engine. Start it with JET_ENGINE_TOKEN set: `python -m resin_slicer.engine --engine` (or `EZSlicer.exe --engine`). It prints {\"engine\",\"version\",\"api\",\"port\"} on one line and listens on 127.0.0.1:port. Every route except the four discovery routes needs Authorization: Bearer <token>.",
+  "x-capabilities": [
+   "engine.info",
+   "profiles.list",
+   "supports.preview",
+   "slice.run",
+   "slice.layer-images",
+   "formats.ctb",
+   "formats.goo",
+   "printers.discover",
+   "printers.status",
+   "printers.status-all",
+   "printers.send",
+   "printers.control",
+   "printers.material-check",
+   "files.material"
+  ]
+ },
+ "servers": [
+  {
+   "url": "http://127.0.0.1:{port}",
+   "variables": {
+    "port": {
+     "default": "0",
+     "description": "from the startup line"
+    }
+   }
+  }
+ ],
+ "security": [
+  {
+   "engineToken": []
+  }
+ ],
+ "paths": {
+  "/api/health": {
+   "get": {
+    "summary": "Is the engine up?",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Health"
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/api/version": {
+   "get": {
+    "summary": "Engine id, version, commit and API version",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Version"
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/api/capabilities": {
+   "get": {
+    "summary": "Feature names this engine supports",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Capabilities"
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/api/openapi.json": {
+   "get": {
+    "summary": "This document",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/api/v1/info": {
+   "get": {
+    "summary": "The bridge's `info` answer (engine, version, commit, python)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Version"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/api/v1/profiles": {
+   "get": {
+    "summary": "Built-in machine profiles",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "profiles"
+          },
+          "profiles": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/api/v1/preview": {
+   "post": {
+    "summary": "Plan supports for the viewport",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PreviewResult"
+        }
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "$ref": "#/components/schemas/StreamMessage"
+        },
+        "description": "With Accept: application/x-ndjson or ?stream=1: one message per line as the job runs, the result last. Blank lines are keep-alives."
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "description": "Streams `support` messages as each support is planned. Runs in its own process; hanging up a stream stops it.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "description": "The same request EZSlicer's window sends: a mesh (inputPath or models[]), printer settings, support settings and transform.",
+        "properties": {
+         "inputPath": {
+          "type": "string",
+          "description": "an STL/OBJ/3MF/STEP file on this PC"
+         },
+         "models": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "additionalProperties": true
+          },
+          "description": "several arranged models: {inputPath, transform}"
+         },
+         "profile": {
+          "type": "string",
+          "description": "a built-in profile name (GET /api/v1/profiles)"
+         },
+         "printer": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "machine overrides: resolutionX, sizeX, layerHeight, exposure, ..."
+         },
+         "support": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "transform": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "manualOnly": {
+          "type": "boolean"
+         },
+         "outputPath": {
+          "type": "string",
+          "description": "slice only: where to write the .ctb / .goo"
+         },
+         "format": {
+          "type": "string",
+          "enum": [
+           "ctb",
+           "goo"
+          ],
+          "default": "goo",
+          "description": "slice only. The Jupiter needs ctb."
+         },
+         "previewDir": {
+          "type": "string",
+          "description": "slice only: folder for the layer images (default: a new temp folder)"
+         },
+         "previewScale": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "slice only: layer images are 1/N of the screen size"
+         }
+        },
+        "additionalProperties": true
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "stream",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1",
+        "0"
+       ]
+      },
+      "description": "1 = stream every message as NDJSON"
+     }
+    ]
+   }
+  },
+  "/api/v1/slice": {
+   "post": {
+    "summary": "Slice to a .ctb / .goo file",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SliceResult"
+        }
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "$ref": "#/components/schemas/StreamMessage"
+        },
+        "description": "With Accept: application/x-ndjson or ?stream=1: one message per line as the job runs, the result last. Blank lines are keep-alives."
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "description": "Streams `progress` messages (\"writing layer 120/986\"). Runs in its own process; hanging up a stream stops it.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "description": "The same request EZSlicer's window sends: a mesh (inputPath or models[]), printer settings, support settings and transform.",
+        "properties": {
+         "inputPath": {
+          "type": "string",
+          "description": "an STL/OBJ/3MF/STEP file on this PC"
+         },
+         "models": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "additionalProperties": true
+          },
+          "description": "several arranged models: {inputPath, transform}"
+         },
+         "profile": {
+          "type": "string",
+          "description": "a built-in profile name (GET /api/v1/profiles)"
+         },
+         "printer": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "machine overrides: resolutionX, sizeX, layerHeight, exposure, ..."
+         },
+         "support": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "transform": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "manualOnly": {
+          "type": "boolean"
+         },
+         "outputPath": {
+          "type": "string",
+          "description": "slice only: where to write the .ctb / .goo"
+         },
+         "format": {
+          "type": "string",
+          "enum": [
+           "ctb",
+           "goo"
+          ],
+          "default": "goo",
+          "description": "slice only. The Jupiter needs ctb."
+         },
+         "previewDir": {
+          "type": "string",
+          "description": "slice only: folder for the layer images (default: a new temp folder)"
+         },
+         "previewScale": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "slice only: layer images are 1/N of the screen size"
+         }
+        },
+        "additionalProperties": true,
+        "required": [
+         "outputPath"
+        ]
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "stream",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1",
+        "0"
+       ]
+      },
+      "description": "1 = stream every message as NDJSON"
+     }
+    ]
+   }
+  },
+  "/api/v1/printers/discover": {
+   "post": {
+    "summary": "Find resin printers (UDP 3000)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "printers"
+          },
+          "printers": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PrinterInfo"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "targets": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "timeout": {
+          "type": "number",
+          "default": 2.5,
+          "maximum": 10
+         },
+         "broadcast": {
+          "type": "boolean",
+          "default": true
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/printers/status": {
+   "post": {
+    "summary": "One printer's state",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "printer-status"
+          },
+          "status": {
+           "type": "object",
+           "properties": {
+            "state": {
+             "type": "string",
+             "enum": [
+              "idle",
+              "printing",
+              "paused",
+              "busy",
+              "unknown"
+             ]
+            },
+            "progress": {
+             "type": [
+              "number",
+              "null"
+             ]
+            },
+            "filename": {
+             "type": [
+              "string",
+              "null"
+             ]
+            }
+           },
+           "additionalProperties": true
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "printer"
+        ],
+        "properties": {
+         "printer": {
+          "type": "object",
+          "required": [
+           "ip"
+          ],
+          "properties": {
+           "id": {
+            "type": "string",
+            "description": "the caller's own id, echoed back in status-all"
+           },
+           "ip": {
+            "type": "string"
+           },
+           "protocol": {
+            "type": "string",
+            "enum": [
+             "chitu",
+             "sdcp"
+            ],
+            "description": "chitu = Elegoo Jupiter (ChiTu LAN, CTB only); sdcp = Elegoo SDCP v3 (Mars 5 Ultra, GOO or CTB)"
+           },
+           "mainboardId": {
+            "type": "string",
+            "description": "SDCP mainboard id (from discovery)"
+           }
+          },
+          "additionalProperties": true
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/printers/status-all": {
+   "post": {
+    "summary": "Every printer's state at once; an unreachable printer is ok:false, not an error",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "printer-statuses"
+          },
+          "statuses": {
+           "type": "array",
+           "items": {
+            "allOf": [
+             {
+              "type": "object",
+              "properties": {
+               "state": {
+                "type": "string",
+                "enum": [
+                 "idle",
+                 "printing",
+                 "paused",
+                 "busy",
+                 "unknown"
+                ]
+               },
+               "progress": {
+                "type": [
+                 "number",
+                 "null"
+                ]
+               },
+               "filename": {
+                "type": [
+                 "string",
+                 "null"
+                ]
+               }
+              },
+              "additionalProperties": true
+             },
+             {
+              "type": "object",
+              "properties": {
+               "id": {},
+               "ok": {
+                "type": "boolean"
+               },
+               "error": {
+                "type": "string"
+               }
+              }
+             }
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "printers"
+        ],
+        "properties": {
+         "printers": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "required": [
+            "ip"
+           ],
+           "properties": {
+            "id": {
+             "type": "string",
+             "description": "the caller's own id, echoed back in status-all"
+            },
+            "ip": {
+             "type": "string"
+            },
+            "protocol": {
+             "type": "string",
+             "enum": [
+              "chitu",
+              "sdcp"
+             ],
+             "description": "chitu = Elegoo Jupiter (ChiTu LAN, CTB only); sdcp = Elegoo SDCP v3 (Mars 5 Ultra, GOO or CTB)"
+            },
+            "mainboardId": {
+             "type": "string",
+             "description": "SDCP mainboard id (from discovery)"
+            }
+           },
+           "additionalProperties": true
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/printers/control": {
+   "post": {
+    "summary": "Pause, resume or stop the print",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "printer-status"
+          },
+          "status": {
+           "type": "object",
+           "properties": {
+            "state": {
+             "type": "string",
+             "enum": [
+              "idle",
+              "printing",
+              "paused",
+              "busy",
+              "unknown"
+             ]
+            },
+            "progress": {
+             "type": [
+              "number",
+              "null"
+             ]
+            },
+            "filename": {
+             "type": [
+              "string",
+              "null"
+             ]
+            }
+           },
+           "additionalProperties": true
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "printer",
+         "action"
+        ],
+        "properties": {
+         "printer": {
+          "type": "object",
+          "required": [
+           "ip"
+          ],
+          "properties": {
+           "id": {
+            "type": "string",
+            "description": "the caller's own id, echoed back in status-all"
+           },
+           "ip": {
+            "type": "string"
+           },
+           "protocol": {
+            "type": "string",
+            "enum": [
+             "chitu",
+             "sdcp"
+            ],
+            "description": "chitu = Elegoo Jupiter (ChiTu LAN, CTB only); sdcp = Elegoo SDCP v3 (Mars 5 Ultra, GOO or CTB)"
+           },
+           "mainboardId": {
+            "type": "string",
+            "description": "SDCP mainboard id (from discovery)"
+           }
+          },
+          "additionalProperties": true
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "pause",
+           "resume",
+           "stop"
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/printers/send": {
+   "post": {
+    "summary": "Upload a sliced file, optionally start it",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "printer-sent"
+          },
+          "remoteName": {
+           "type": "string"
+          },
+          "started": {
+           "type": "boolean"
+          }
+         },
+         "additionalProperties": true
+        }
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "$ref": "#/components/schemas/StreamMessage"
+        },
+        "description": "With Accept: application/x-ndjson or ?stream=1: one message per line as the job runs, the result last. Blank lines are keep-alives."
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "description": "Refuses a file in the wrong format for the printer, a file sliced for another resin than `loadedMaterial` (409 `material_mismatch`, details `fileMaterial`/`loadedMaterial`), and refuses while it is printing. Streams `progress` messages with `fraction`. The result's `material` is the resin the file was sliced for.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "printer",
+         "path"
+        ],
+        "properties": {
+         "printer": {
+          "type": "object",
+          "required": [
+           "ip"
+          ],
+          "properties": {
+           "id": {
+            "type": "string",
+            "description": "the caller's own id, echoed back in status-all"
+           },
+           "ip": {
+            "type": "string"
+           },
+           "protocol": {
+            "type": "string",
+            "enum": [
+             "chitu",
+             "sdcp"
+            ],
+            "description": "chitu = Elegoo Jupiter (ChiTu LAN, CTB only); sdcp = Elegoo SDCP v3 (Mars 5 Ultra, GOO or CTB)"
+           },
+           "mainboardId": {
+            "type": "string",
+            "description": "SDCP mainboard id (from discovery)"
+           }
+          },
+          "additionalProperties": true
+         },
+         "path": {
+          "type": "string"
+         },
+         "start": {
+          "type": "boolean",
+          "default": false
+         },
+         "loadedMaterial": {
+          "type": "string",
+          "description": "The resin in the printer. A file sliced for another resin is refused with 409 material_mismatch."
+         },
+         "allowMaterialMismatch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send even when the file's resin doesn't match loadedMaterial."
+         }
+        }
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "name": "stream",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1",
+        "0"
+       ]
+      },
+      "description": "1 = stream every message as NDJSON"
+     }
+    ]
+   }
+  },
+  "/api/v1/files/material": {
+   "post": {
+    "summary": "Which resin a sliced file was made for",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "type": {
+           "const": "file-material"
+          },
+          "path": {
+           "type": "string"
+          },
+          "material": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     },
+     "502": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "description": "Reads the resin profile name stored in a CTB/GOO file; null when the file doesn't say.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "path"
+        ],
+        "properties": {
+         "path": {
+          "type": "string",
+          "description": "A .ctb or .goo file on this PC"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "engineToken": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "JET_ENGINE_TOKEN, given to the engine when it was started"
+   }
+  },
+  "responses": {
+   "Error": {
+    "description": "Something went wrong",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error"
+    ],
+    "properties": {
+     "error": {
+      "$ref": "#/components/schemas/ErrorBody"
+     }
+    }
+   },
+   "ErrorBody": {
+    "type": "object",
+    "required": [
+     "code",
+     "message"
+    ],
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     },
+     "details": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    }
+   },
+   "Health": {
+    "type": "object",
+    "required": [
+     "ok"
+    ],
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "uptimeS": {
+      "type": "number"
+     },
+     "jobs": {
+      "type": "integer"
+     }
+    }
+   },
+   "Version": {
+    "type": "object",
+    "required": [
+     "app",
+     "version",
+     "commit",
+     "api"
+    ],
+    "properties": {
+     "app": {
+      "const": "ezslicer"
+     },
+     "version": {
+      "type": "string"
+     },
+     "commit": {
+      "type": "string"
+     },
+     "api": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string"
+     },
+     "python": {
+      "type": "string"
+     }
+    }
+   },
+   "Capabilities": {
+    "type": "object",
+    "required": [
+     "api",
+     "features"
+    ],
+    "properties": {
+     "api": {
+      "type": "string"
+     },
+     "features": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "PrinterInfo": {
+    "type": "object",
+    "properties": {
+     "ip": {
+      "type": "string"
+     },
+     "protocol": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     },
+     "firmware": {
+      "type": "string"
+     },
+     "mainboardId": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": true
+   },
+   "PreviewResult": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "preview"
+     },
+     "bed": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "bounds": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "layers": {
+      "type": "integer"
+     },
+     "supports": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": true
+      }
+     },
+     "braces": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": true
+      }
+     },
+     "raft": {},
+     "supportCount": {
+      "type": "integer"
+     },
+     "report": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    },
+    "additionalProperties": true
+   },
+   "SliceResult": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "const": "done"
+     },
+     "outputPath": {
+      "type": "string"
+     },
+     "layers": {
+      "type": "integer"
+     },
+     "supports": {
+      "type": "integer"
+     },
+     "materialMl": {
+      "type": "number"
+     },
+     "previewDir": {
+      "type": "string"
+     },
+     "report": {}
+    },
+    "additionalProperties": true
+   },
+   "StreamMessage": {
+    "type": "object",
+    "required": [
+     "type"
+    ],
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "progress",
+       "support",
+       "preview",
+       "done",
+       "printer-sent",
+       "error"
+      ]
+     },
+     "message": {
+      "type": "string"
+     },
+     "fraction": {
+      "type": "number"
+     },
+     "support": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "error": {
+      "$ref": "#/components/schemas/ErrorBody"
+     }
+    },
+    "additionalProperties": true
+   }
+  }
+ }
+}

@@ -1,0 +1,742 @@
+//! Where supports go (new in the Rust engine; not a port of Python's supports.py).
+//!
+//! 1. The parts are cut into layers on a 0.1 mm grid around them.
+//! 2. Going up, a layer's new pixels that the layers below don't reach (beyond the overhang
+//!    angle) need support: new islands always do, and so do overhangs flatter than the angle.
+//!    Tips go about `spacing` apart over that area, closer on big flat areas (peel force).
+//! 3. Each tip points along the part's surface normal (at most 45° from vertical), ending at the
+//!    joint; from there a post goes straight down to the plate, or leans (up to the maximum
+//!    support angle) to get past the part, or as a last resort stands on the part below.
+//! 4. Trees: a post that has a neighbour's trunk within reach leans onto it instead of running
+//!    its own post to the plate. The trunk carries both, and gets thicker toward the plate.
+//! 5. Tall posts close together are braced.
+
+use super::{Brace, Kind, Plan, Support};
+use crate::config::{PrintConfig, SupportConfig, TipType};
+use crate::error::{EngineError, Result};
+use crate::layer::Layer;
+use crate::slicing::{render_layer, PreparedMesh};
+use rayon::prelude::*;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const CELL_MM: f64 = 0.1;
+/// Most tips a trunk carries (itself included).
+const MAX_TRUNK_LOAD: u32 = 6;
+/// A branch joins a trunk at least this far above the trunk's foot.
+const MIN_JUNCTION_HEIGHT_MM: f64 = 1.5;
+
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub failed_routes: usize,
+    pub residual_islands: Vec<(f64, f64, f64, f64)>, // x, y, z, area mm2
+    pub tips: usize,
+    pub trees: usize,
+}
+
+impl Report {
+    pub fn json(&self) -> Value {
+        json!({
+            "failedRoutes": self.failed_routes,
+            "rescueCount": 0,
+            "verified": self.residual_islands.is_empty(),
+            "residualIslandCount": self.residual_islands.len(),
+            "residualIslands": self.residual_islands.iter().take(200).map(|&(x, y, z, a)| json!({"x": r3(x), "y": r3(y), "z": r3(z), "areaMm2": r3(a)})).collect::<Vec<_>>(),
+            "suctionCupCount": 0,
+            "suctionCups": [],
+            "treeBranches": self.trees,
+        })
+    }
+}
+
+fn r3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// The part's layers on the analysis grid, kept as spans (cheap to keep for every layer).
+struct Grid {
+    x0: f64,
+    y0: f64,
+    w: usize,
+    h: usize,
+    layer_h: f64,
+    layers: Vec<Layer>,
+}
+
+impl Grid {
+    fn build(prepared: &PreparedMesh, cfg: &PrintConfig, cancel: &AtomicBool) -> Result<Grid> {
+        let b = prepared.mesh.bounds()?;
+        let pad = 2.0;
+        let x0 = (b.min[0] - pad).max(0.0);
+        let y0 = (b.min[1] - pad).max(0.0);
+        let x1 = (b.max[0] + pad).min(cfg.size_x_mm);
+        let y1 = (b.max[1] + pad).min(cfg.size_y_mm);
+        let w = ((x1 - x0) / CELL_MM).ceil().max(1.0) as usize;
+        let h = ((y1 - y0) / CELL_MM).ceil().max(1.0) as usize;
+        // the same slicer, on a small grid shifted to the parts
+        let shifted = PreparedMesh {
+            mesh: prepared.mesh.translated([-x0, -y0, 0.0]),
+            layer_count: prepared.layer_count,
+            height_mm: prepared.height_mm,
+            layer_triangles: prepared.layer_triangles.clone(),
+        };
+        let grid_cfg = PrintConfig {
+            resolution_x: w as u32,
+            resolution_y: h as u32,
+            size_x_mm: w as f64 * CELL_MM,
+            size_y_mm: h as f64 * CELL_MM,
+            size_z_mm: cfg.size_z_mm,
+            layer_height_mm: cfg.layer_height_mm,
+            max_pixels_per_layer: u64::MAX,
+            ..PrintConfig::default()
+        };
+        let layers: Vec<Layer> = (0..prepared.layer_count)
+            .into_par_iter()
+            .map(|i| if cancel.load(Ordering::Relaxed) { Layer::new(w as u32, h as u32) } else { render_layer(&shifted, &grid_cfg, i) })
+            .collect();
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::canceled());
+        }
+        Ok(Grid { x0, y0, w, h, layer_h: cfg.layer_height_mm, layers })
+    }
+
+    fn cell_of(&self, x: f64, y: f64) -> (f64, f64) {
+        ((x - self.x0) / CELL_MM - 0.5, (y - self.y0) / CELL_MM - 0.5)
+    }
+
+    fn mm_of(&self, cx: usize, cy: usize) -> (f64, f64) {
+        (self.x0 + (cx as f64 + 0.5) * CELL_MM, self.y0 + (cy as f64 + 0.5) * CELL_MM)
+    }
+
+    fn layer_at(&self, z: f64) -> Option<usize> {
+        let i = (z / self.layer_h - 0.5).round();
+        (i >= 0.0 && (i as usize) < self.layers.len()).then_some(i as usize)
+    }
+
+    /// Does a disk (radius r mm) at (x, y) touch the part in layer l?
+    fn disk_hits(&self, l: usize, x: f64, y: f64, r: f64) -> bool {
+        let layer = &self.layers[l];
+        let (cx, cy) = self.cell_of(x, y);
+        let rc = r / CELL_MM + 0.5;
+        let ya = (cy - rc).floor().max(0.0) as i64;
+        let yb = ((cy + rc).ceil() as i64).min(self.h as i64 - 1);
+        for row in ya..=yb {
+            let dy = row as f64 - cy;
+            let half = (rc * rc - dy * dy).max(0.0).sqrt();
+            let (a, b) = ((cx - half).floor(), (cx + half).ceil());
+            for &(s, e) in layer.row(row as usize) {
+                if (s as f64) <= b && (e as f64) > a {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Is a rod from a to b (radius ra..rb, plus clearance) clear of the part, between heights
+    /// z_from and z_to (only those layers are checked)?
+    fn rod_clear(&self, a: [f64; 3], b: [f64; 3], ra: f64, rb: f64, z_from: f64, z_to: f64, clearance: f64) -> bool {
+        let (lo, hi) = (z_from.max(a[2].min(b[2])), z_to.min(a[2].max(b[2])));
+        if hi <= lo {
+            return true;
+        }
+        let la = self.layer_at(lo).unwrap_or(0);
+        let lb = self.layer_at(hi).unwrap_or(self.layers.len().saturating_sub(1));
+        let dz = b[2] - a[2];
+        for l in la..=lb {
+            let z = (l as f64 + 0.5) * self.layer_h;
+            let t = if dz.abs() < 1e-9 { 0.0 } else { ((z - a[2]) / dz).clamp(0.0, 1.0) };
+            let x = a[0] + (b[0] - a[0]) * t;
+            let y = a[1] + (b[1] - a[1]) * t;
+            let r = ra + (rb - ra) * t + clearance;
+            if self.disk_hits(l, x, y, r) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The top of the part straight below (x, y), under height z: (z of the surface) or None.
+    fn surface_below(&self, x: f64, y: f64, z: f64) -> Option<f64> {
+        let top = self.layer_at(z)?;
+        for l in (0..top).rev() {
+            if self.disk_hits(l, x, y, 0.0) {
+                return Some((l as f64 + 1.0) * self.layer_h);
+            }
+        }
+        None
+    }
+}
+
+/// Surface normals at tips: the triangles, bucketed by where they are seen from below.
+struct Normals<'a> {
+    prepared: &'a PreparedMesh,
+    x0: f64,
+    y0: f64,
+    cell: f64,
+    w: usize,
+    h: usize,
+    buckets: Vec<Vec<u32>>,
+}
+
+impl<'a> Normals<'a> {
+    fn new(prepared: &'a PreparedMesh) -> Self {
+        let b = prepared.mesh.bounds().expect("mesh");
+        let cell = 1.0;
+        let w = ((b.width() / cell).ceil() as usize).max(1) + 1;
+        let h = ((b.depth() / cell).ceil() as usize).max(1) + 1;
+        let mut buckets = vec![Vec::new(); w * h];
+        for (i, t) in prepared.mesh.triangles.iter().enumerate() {
+            let n = tri_normal(t);
+            if n[2] > 0.2 {
+                continue; // facing up: never under a tip
+            }
+            let xa = ((t.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - b.min[0]) / cell) as usize;
+            let xb = ((t.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max) - b.min[0]) / cell) as usize;
+            let ya = ((t.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - b.min[1]) / cell) as usize;
+            let yb = ((t.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max) - b.min[1]) / cell) as usize;
+            for y in ya.min(h - 1)..=yb.min(h - 1) {
+                for x in xa.min(w - 1)..=xb.min(w - 1) {
+                    buckets[y * w + x].push(i as u32);
+                }
+            }
+        }
+        Normals { prepared, x0: b.min[0], y0: b.min[1], cell, w, h, buckets }
+    }
+
+    /// The outward normal of the downward-facing surface at (x, y) nearest height z.
+    fn at(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
+        let cx = ((x - self.x0) / self.cell).floor();
+        let cy = ((y - self.y0) / self.cell).floor();
+        if cx < 0.0 || cy < 0.0 || cx as usize >= self.w || cy as usize >= self.h {
+            return [0.0, 0.0, -1.0];
+        }
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for &i in &self.buckets[cy as usize * self.w + cx as usize] {
+            let t = &self.prepared.mesh.triangles[i as usize];
+            if let Some(zh) = vertical_hit(t, x, y) {
+                let d = (zh - z).abs();
+                if d < 1.0 && best.map_or(true, |(bd, _)| d < bd) {
+                    best = Some((d, tri_normal(t)));
+                }
+            }
+        }
+        best.map(|(_, n)| n).unwrap_or([0.0, 0.0, -1.0])
+    }
+}
+
+fn tri_normal(t: &[[f64; 3]; 3]) -> [f64; 3] {
+    let u = [t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]];
+    let v = [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+    [n[0] / l, n[1] / l, n[2] / l]
+}
+
+/// Height where the vertical line through (x, y) crosses the triangle.
+fn vertical_hit(t: &[[f64; 3]; 3], x: f64, y: f64) -> Option<f64> {
+    let (a, b, c) = (t[0], t[1], t[2]);
+    let d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let l1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d;
+    let l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+    let l3 = 1.0 - l1 - l2;
+    let e = -1e-6;
+    (l1 >= e && l2 >= e && l3 >= e).then(|| l1 * a[2] + l2 * b[2] + l3 * c[2])
+}
+
+/// A tip to place: where, and which layer.
+struct Contact {
+    x: f64,
+    y: f64,
+    layer: usize,
+    role: &'static str,
+}
+
+/// Without supports: the bits of the parts that start in mid-air (an island above the first
+/// layer). Printed like that they'd float off as loose cured resin, so Hangar won't slice them.
+pub fn floating_islands(prepared: &PreparedMesh, cfg: &PrintConfig, support: &SupportConfig, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<Report> {
+    let grid = Grid::build(prepared, cfg, cancel)?;
+    let mut report = Report::default();
+    // every island once, above the first layer (the first layer stands on the plate)
+    find_contacts(&grid, support, &[], progress, cancel, &mut report)?;
+    report.residual_islands.retain(|&(_, _, z, _)| z > grid.layer_h);
+    Ok(report)
+}
+
+pub fn plan(
+    prepared: &PreparedMesh,
+    cfg: &PrintConfig,
+    support: &SupportConfig,
+    manual: &[[f64; 3]],
+    progress: &(dyn Fn(String) + Sync),
+    cancel: &AtomicBool,
+) -> Result<(Plan, Report)> {
+    let mut plan = Plan::empty(support);
+    let mut report = Report::default();
+    if !support.enabled {
+        return Ok((plan, report));
+    }
+    progress("support analysis: cutting the parts".into());
+    let grid = Grid::build(prepared, cfg, cancel)?;
+    let contacts = find_contacts(&grid, support, manual, progress, cancel, &mut report)?;
+    // the islands find_contacts noted all get tips; only failed routes stay unsupported
+    report.residual_islands.clear();
+    progress(format!("placing {} supports", contacts.len()));
+    let normals = Normals::new(prepared);
+
+    // tips, joints and posts, each routed on its own (in parallel)
+    let routed: Vec<Option<Support>> = contacts.par_iter().map(|c| route(&grid, &normals, cfg, support, c)).collect();
+    let mut supports: Vec<Support> = Vec::with_capacity(routed.len());
+    for (c, r) in contacts.iter().zip(routed) {
+        match r {
+            Some(s) => supports.push(s),
+            None => {
+                report.failed_routes += 1;
+                let (x, y) = (c.x, c.y);
+                report.residual_islands.push((x, y, (c.layer as f64 + 0.5) * grid.layer_h, CELL_MM * CELL_MM));
+            }
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(EngineError::canceled());
+    }
+    if support.tree_supports_enabled && support.max_support_angle_deg > 0.0 {
+        report.trees = grow_trees(&grid, support, &mut supports);
+    }
+    taper(support, &mut supports);
+    if support.brace_enabled {
+        plan.braces = braces(&grid, support, &supports);
+    }
+    report.tips = supports.len();
+    plan.supports = supports;
+    plan.base = super::base::BasePlan::for_supports(&plan.supports, cfg, support);
+    progress(format!("planned {} supports", plan.supports.len()));
+    Ok((plan, report))
+}
+
+/// Sweep up the layers: what each layer adds that the layers below can't hold.
+fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool, report: &mut Report) -> Result<Vec<Contact>> {
+    let (w, h) = (grid.w, grid.h);
+    let n = grid.layers.len();
+    let lh = grid.layer_h;
+    // how far a layer may stick out past the one under it: surfaces flatter than the overhang
+    // angle (from horizontal, as Python's presets use it: Heavy's 50° supports more than Light's
+    // 42°) need support
+    let step = lh / support.overhang_angle_deg.to_radians().tan().max(1e-6);
+    // look back k layers so the allowance is at least a cell
+    let k = ((CELL_MM / step.max(1e-6)).ceil() as usize).clamp(1, 8);
+    let reach_cells = (k as f64 * step / CELL_MM).max(1.0);
+    let spacing = support.support_spacing_mm.max(0.5);
+    let min_island_cells = ((support.min_island_area_mm2 / (CELL_MM * CELL_MM)).ceil() as usize).max(1);
+
+    let mut contacts: Vec<Contact> = Vec::new();
+    // tips by cell bucket (spacing-sized), with their height, to keep new ones spaced
+    let bucket = spacing;
+    let bw = ((w as f64 * CELL_MM) / bucket).ceil() as usize + 1;
+    let bh = ((h as f64 * CELL_MM) / bucket).ceil() as usize + 1;
+    let mut tip_buckets: Vec<Vec<(f64, f64, f64)>> = vec![Vec::new(); bw * bh];
+    let near_tip = |buckets: &Vec<Vec<(f64, f64, f64)>>, x: f64, y: f64, z: f64, r: f64| -> bool {
+        let bx = ((x - grid.x0) / bucket) as i64;
+        let by = ((y - grid.y0) / bucket) as i64;
+        for yy in by - 1..=by + 1 {
+            for xx in bx - 1..=bx + 1 {
+                if xx < 0 || yy < 0 || xx as usize >= bw || yy as usize >= bh {
+                    continue;
+                }
+                for &(tx, ty, tz) in &buckets[yy as usize * bw + xx as usize] {
+                    // a tip holds the area around it for the next few millimetres up
+                    if z - tz <= spacing * 1.5 && z >= tz && (tx - x).powi(2) + (ty - y).powi(2) <= r * r {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    };
+
+    for m in manual {
+        if let Some(l) = grid.layer_at(m[2]) {
+            contacts.push(Contact { x: m[0], y: m[1], layer: l, role: "manual" });
+            let bx = ((m[0] - grid.x0) / bucket) as usize;
+            let by = ((m[1] - grid.y0) / bucket) as usize;
+            if bx < bw && by < bh {
+                tip_buckets[by * bw + bx].push((m[0], m[1], m[2]));
+            }
+        }
+    }
+
+    let mut cur = vec![0u8; w * h];
+    let mut prev1 = vec![0u8; w * h];
+    let mut reach = vec![0u8; w * h];
+    let mut need = vec![0u8; w * h];
+    let mut seen = vec![0u32; w * h];
+    let mut stamp_id = 0u32;
+    let interval = (n / 20).max(1);
+    for i in 0..n {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::canceled());
+        }
+        if i % interval == 0 {
+            progress(format!("support analysis layer {}/{}", i + 1, n));
+        }
+        let layer = &grid.layers[i];
+        if layer.is_empty() {
+            if !grid.layers[i.saturating_sub(1)].is_empty() {
+                prev1.fill(0);
+            }
+            continue;
+        }
+        fill_dense(layer, w, &mut cur);
+        // what the material k layers down reaches (dilated by the allowed overhang)
+        reach.fill(0);
+        if i >= 1 {
+            let below = &grid.layers[i.saturating_sub(k)];
+            dilate_into(below, w, h, reach_cells, &mut reach);
+            // and the layer right under it, as it is
+            for (r, &p) in reach.iter_mut().zip(prev1.iter()) {
+                *r |= p;
+            }
+        }
+        let z = (i as f64 + 1.0) * lh;
+        let mut any = false;
+        for j in 0..w * h {
+            need[j] = (cur[j] != 0 && reach[j] == 0) as u8;
+            any |= need[j] != 0;
+        }
+        if any {
+            // each patch that needs holding: tips over it, about `spacing` apart
+            stamp_id += 1;
+            for start in 0..w * h {
+                if need[start] == 0 || seen[start] == stamp_id {
+                    continue;
+                }
+                let cells = flood(&need, w, h, start, &mut seen, stamp_id);
+                let area_mm2 = cells.len() as f64 * CELL_MM * CELL_MM;
+                // an island (nothing under it at all) always gets a tip, however small
+                // an island: in this layer it doesn't touch any part that the layers below
+                // hold (otherwise it's an overhang growing out of held part)
+                let held_part = |n: usize| cur[n] != 0 && reach[n] != 0;
+                let island = !cells.iter().any(|&c| {
+                    let (x, y) = (c % w, c / w);
+                    (x > 0 && held_part(c - 1)) || (x + 1 < w && held_part(c + 1)) || (y > 0 && held_part(c - w)) || (y + 1 < h && held_part(c + w))
+                });
+                if !island && cells.len() < min_island_cells.max(3) {
+                    continue;
+                }
+                if island && cells.len() >= 2 {
+                    // noted for the no-supports check (floating_islands); a plan replaces these
+                    let (x, y) = grid.mm_of(cells[0] % w, cells[0] / w);
+                    report.residual_islands.push((x, y, (i as f64 + 0.5) * lh, area_mm2));
+                }
+                let boost = if support.peel_density_enabled { (1.0 + area_mm2 / support.peel_area_ref_mm2).sqrt().min(support.peel_max_boost) } else { 1.0 };
+                let s = spacing / boost;
+                let mut placed_here = 0usize;
+                // start at the patch's middle, then fill the rest
+                let (mut sx, mut sy) = (0.0, 0.0);
+                for &c in &cells {
+                    sx += (c % w) as f64;
+                    sy += (c / w) as f64;
+                }
+                let (mx, my) = (sx / cells.len() as f64, sy / cells.len() as f64);
+                let center = *cells.iter().min_by(|&&a, &&b| {
+                    let da = ((a % w) as f64 - mx).powi(2) + ((a / w) as f64 - my).powi(2);
+                    let db = ((b % w) as f64 - mx).powi(2) + ((b / w) as f64 - my).powi(2);
+                    da.total_cmp(&db)
+                }).expect("patch");
+                let order = std::iter::once(center).chain(cells.iter().copied());
+                for c in order {
+                    let (x, y) = grid.mm_of(c % w, c / w);
+                    if near_tip(&tip_buckets, x, y, z, s * 0.75) {
+                        continue;
+                    }
+                    contacts.push(Contact { x, y, layer: i, role: if island { "island" } else { "overhang" } });
+                    let bx = ((x - grid.x0) / bucket) as usize;
+                    let by = ((y - grid.y0) / bucket) as usize;
+                    tip_buckets[by * bw + bx].push((x, y, z));
+                    placed_here += 1;
+                    if placed_here >= support.max_supports_per_island as usize * 4 {
+                        break;
+                    }
+                }
+                if island && placed_here == 0 {
+                    // held by a tip just under it already; fine
+                }
+            }
+        }
+        std::mem::swap(&mut prev1, &mut cur);
+    }
+
+    Ok(contacts)
+}
+
+fn fill_dense(layer: &Layer, w: usize, out: &mut [u8]) {
+    out.fill(0);
+    for y in 0..layer.height as usize {
+        for &(a, b) in layer.row(y) {
+            out[y * w + a as usize..y * w + b as usize].fill(1);
+        }
+    }
+}
+
+/// Every cell within `r` cells of the layer's pixels.
+fn dilate_into(layer: &Layer, w: usize, h: usize, r: f64, out: &mut [u8]) {
+    let ri = r.ceil() as i64;
+    for y in 0..h as i64 {
+        let spans = layer.row(y as usize);
+        if spans.is_empty() {
+            continue;
+        }
+        for dy in -ri..=ri {
+            let yy = y + dy;
+            if yy < 0 || yy >= h as i64 {
+                continue;
+            }
+            let half = ((r * r - (dy * dy) as f64).max(0.0)).sqrt().floor() as i64;
+            let base = yy as usize * w;
+            for &(a, b) in spans {
+                let x0 = (a as i64 - half).max(0) as usize;
+                let x1 = ((b as i64 + half) as usize).min(w);
+                out[base + x0..base + x1].fill(1);
+            }
+        }
+    }
+}
+
+fn flood(mask: &[u8], w: usize, h: usize, start: usize, seen: &mut [u32], id: u32) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut stack = vec![start];
+    seen[start] = id;
+    while let Some(c) = stack.pop() {
+        out.push(c);
+        let (x, y) = (c % w, c / w);
+        let mut push = |n: usize| {
+            if mask[n] != 0 && seen[n] != id {
+                seen[n] = id;
+                stack.push(n);
+            }
+        };
+        if x > 0 {
+            push(c - 1);
+        }
+        if x + 1 < w {
+            push(c + 1);
+        }
+        if y > 0 {
+            push(c - w);
+        }
+        if y + 1 < h {
+            push(c + w);
+        }
+    }
+    out
+}
+
+/// Tip, joint and a post to something solid for one contact.
+fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<Support> {
+    let lh = grid.layer_h;
+    // the tip sinks one layer into the part, like the Python engine's
+    let tip_z = (c.layer as f64 + 1.0) * lh;
+    let tip = [c.x, c.y, tip_z];
+    let n = normals.at(c.x, c.y, (c.layer as f64) * lh);
+    // the tip runs out along the normal, but never more than 45° from straight down
+    let horiz = (n[0] * n[0] + n[1] * n[1]).sqrt();
+    let angle = horiz.atan2((-n[2]).max(1e-6)).min(45f64.to_radians());
+    let (hx, hy) = if horiz > 1e-6 { (n[0] / horiz, n[1] / horiz) } else { (0.0, 0.0) };
+    let tl = support.tip_length_mm;
+    let mut joint = [c.x + hx * angle.sin() * tl, c.y + hy * angle.sin() * tl, tip_z - angle.cos() * tl];
+    if joint[0] < 0.0 || joint[1] < 0.0 || joint[0] > cfg.size_x_mm || joint[1] > cfg.size_y_mm {
+        joint = [c.x, c.y, tip_z - tl];
+    }
+    let r = support.post_radius_mm;
+    let clear = support.collision_clearance_mm;
+    let interface = support.bed_interface_thickness_mm;
+    if joint[2] <= interface + r {
+        return None; // too close to the plate for a support
+    }
+    let normal = n;
+    // the tip itself mustn't pass through another bit of the part on its way out
+    if !grid.rod_clear(joint, tip, r, support.tip_radius_mm, joint[2], tip_z - 3.0 * lh, 0.0) {
+        joint = [c.x, c.y, tip_z - tl];
+    }
+    let joint = joint;
+    let make = |base: [f64; 3], kind: Kind| Support {
+        tip,
+        joint,
+        base,
+        tip_radius: support.tip_radius_mm,
+        joint_radius: r,
+        base_radius: r,
+        kind,
+        role: c.role,
+        load: 1,
+        tip_type: support.tip_type,
+        normal,
+    };
+    // straight down
+    let below = [joint[0], joint[1], 0.0];
+    if grid.rod_clear(below, joint, r, r, 0.0, joint[2] - lh, clear) {
+        return Some(make(below, Kind::Bed));
+    }
+    // leaning to get past the part (up to the maximum support angle)
+    let max_off = joint[2] * support.max_support_angle_deg.to_radians().tan();
+    let mut best: Option<[f64; 3]> = None;
+    'search: for ring in 1..=8 {
+        let d = max_off * ring as f64 / 8.0;
+        for k in 0..16 {
+            let a = k as f64 * std::f64::consts::TAU / 16.0;
+            let b = [joint[0] + d * a.cos(), joint[1] + d * a.sin(), 0.0];
+            if b[0] < 0.5 || b[1] < 0.5 || b[0] > cfg.size_x_mm - 0.5 || b[1] > cfg.size_y_mm - 0.5 {
+                continue;
+            }
+            if grid.rod_clear(b, joint, r, r, 0.0, joint[2] - lh, clear) {
+                best = Some(b);
+                break 'search;
+            }
+        }
+    }
+    if let Some(b) = best {
+        return Some(make(b, Kind::Bed));
+    }
+    // last resort: stand on the part below
+    let surface = grid.surface_below(joint[0], joint[1], joint[2])?;
+    if joint[2] - surface < 1.0 {
+        return None;
+    }
+    let base = [joint[0], joint[1], surface];
+    if grid.rod_clear(base, joint, r, r, surface + 2.0 * lh, joint[2] - lh, clear) {
+        let mut s = make(base, Kind::Model);
+        s.base_radius = support.tip_radius_mm;
+        return Some(s);
+    }
+    None
+}
+
+/// Point on support t's post at height z.
+fn on_post(t: &Support, z: f64) -> [f64; 3] {
+    let dz = t.joint[2] - t.base[2];
+    let u = if dz.abs() < 1e-9 { 0.0 } else { ((z - t.base[2]) / dz).clamp(0.0, 1.0) };
+    [t.base[0] + (t.joint[0] - t.base[0]) * u, t.base[1] + (t.joint[1] - t.base[1]) * u, z]
+}
+
+/// Lean posts onto nearby trunks. Returns how many became branches.
+fn grow_trees(grid: &Grid, support: &SupportConfig, supports: &mut [Support]) -> usize {
+    let tan_max = support.max_support_angle_deg.to_radians().tan();
+    let reach = support.max_base_reach_mm.min(support.support_spacing_mm * 3.0);
+    let r = support.post_radius_mm;
+    let clear = support.collision_clearance_mm;
+    let lh = grid.layer_h;
+    // highest joints first: they have the most room to lean
+    let mut order: Vec<usize> = (0..supports.len()).collect();
+    order.sort_by(|&a, &b| supports[b].joint[2].total_cmp(&supports[a].joint[2]));
+    let mut branches = 0;
+    for &i in &order {
+        if supports[i].kind != Kind::Bed || supports[i].load > 1 {
+            continue; // already a trunk, or not a free-standing post
+        }
+        let me = supports[i].clone();
+        let mut best: Option<(f64, usize, [f64; 3])> = None;
+        for (j, t) in supports.iter().enumerate() {
+            if j == i || t.kind != Kind::Bed || t.load >= MAX_TRUNK_LOAD {
+                continue;
+            }
+            let dx = t.joint[0] - me.joint[0];
+            let dy = t.joint[1] - me.joint[1];
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > reach || d < 0.3 {
+                continue;
+            }
+            // join the trunk where the lean is at the maximum angle (or steeper)
+            let drop = d / tan_max;
+            let zj = me.joint[2] - drop;
+            if zj < t.base[2] + MIN_JUNCTION_HEIGHT_MM || zj > t.joint[2] - 2.0 * t.joint_radius {
+                continue;
+            }
+            let junction = on_post(t, zj);
+            // the trunk below the junction must be where we think, and the branch clear
+            let dd = ((junction[0] - me.joint[0]).powi(2) + (junction[1] - me.joint[1]).powi(2)).sqrt();
+            if dd > (me.joint[2] - zj) * tan_max * 1.05 {
+                continue;
+            }
+            if !grid.rod_clear(junction, me.joint, r, r, zj + lh, me.joint[2] - lh, clear) {
+                continue;
+            }
+            // the shortest branch wins
+            let len = (dd * dd + (me.joint[2] - zj).powi(2)).sqrt();
+            if best.map_or(true, |(bl, _, _)| len < bl) {
+                best = Some((len, j, junction));
+            }
+        }
+        if let Some((_, j, junction)) = best {
+            supports[i].kind = Kind::Tree;
+            supports[i].base = junction;
+            supports[j].load += supports[i].load;
+            branches += 1;
+        }
+    }
+    branches
+}
+
+/// Posts thicken toward the plate, and with the branches they carry.
+fn taper(support: &SupportConfig, supports: &mut [Support]) {
+    let r = support.post_radius_mm;
+    for s in supports.iter_mut() {
+        let carried = (s.load as f64).sqrt();
+        s.joint_radius = r;
+        s.base_radius = match s.kind {
+            Kind::Bed => r * support.base_taper * carried,
+            Kind::Tree => r,
+            Kind::Model => s.base_radius,
+        };
+        if s.tip_type == TipType::Cylinder {
+            s.tip_radius = s.tip_radius.max(s.joint_radius * 0.5);
+        }
+    }
+}
+
+/// Cross braces between tall posts standing close together.
+fn braces(grid: &Grid, support: &SupportConfig, supports: &[Support]) -> Vec<Brace> {
+    let posts: Vec<&Support> = supports.iter().filter(|s| s.kind == Kind::Bed && s.joint[2] - s.base[2] > support.brace_height_mm * 2.0).collect();
+    let mut out = Vec::new();
+    let clear = support.collision_clearance_mm;
+    let interval = if support.brace_interval_mm > 0.0 { support.brace_interval_mm } else { f64::INFINITY };
+    let mut used = vec![0u8; posts.len()];
+    for (i, a) in posts.iter().enumerate() {
+        // the nearest neighbour within reach
+        let mut best: Option<(f64, usize)> = None;
+        for (j, b) in posts.iter().enumerate() {
+            if j <= i || used[j] >= 2 {
+                continue;
+            }
+            let d = ((a.base[0] - b.base[0]).powi(2) + (a.base[1] - b.base[1]).powi(2)).sqrt();
+            if d > 0.8 && d <= support.brace_max_distance_mm && best.map_or(true, |(bd, _)| d < bd) {
+                best = Some((d, j));
+            }
+        }
+        let Some((d, j)) = best else { continue };
+        if used[i] >= 2 {
+            continue;
+        }
+        let b = posts[j];
+        let top = a.joint[2].min(b.joint[2]) - 1.0;
+        let mut z = support.brace_height_mm.max(support.bed_interface_thickness_mm + 1.0);
+        let mut flip = false;
+        while z + d <= top {
+            // up at 45° from one post to the other, alternating
+            let (p, q) = if flip { (on_post(b, z), on_post(a, z + d)) } else { (on_post(a, z), on_post(b, z + d)) };
+            if grid.rod_clear(p, q, support.brace_radius_mm, support.brace_radius_mm, p[2], q[2], clear) {
+                out.push(Brace { a: p, b: q, radius: support.brace_radius_mm });
+            }
+            flip = !flip;
+            if !interval.is_finite() {
+                break;
+            }
+            z += interval.max(d);
+        }
+        used[i] += 1;
+        used[j] += 1;
+    }
+    out
+}

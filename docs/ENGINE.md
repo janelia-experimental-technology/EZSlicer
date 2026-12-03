@@ -3,10 +3,36 @@
 EZSlicer's slicer and resin-printer connections without the window, for jET Hangar and for
 EZSlicer's own window. API version **1.0** (`resin_slicer/engine_info.py`).
 
+## Two engines, one API
+
+Since 0.4 there are two engines behind the same API:
+
+- **`ezslicer-engine.exe`**, the Rust engine (`engine-rs/`). jET Hangar 0.4+ runs it, with no
+  Python. It slices on every core, and the 6-ring test plate takes 0.4 s instead of the Python
+  engine's 20 s. With supports off, its CTB files are byte-identical to the Python engine's. The
+  contract tests (`tests/contract`) pass against both.
+- **`resin_slicer`**, the Python engine. EZSlicer's window and older Hangars use it.
+
+The Rust engine plans supports its own way (`engine-rs/src/supports/`):
+
+- **Tips:** placed over new islands and overhangs about `spacing` apart, closer together on big
+  flat areas.
+- **Posts:** straight down to the plate, leaning past the part, or standing on the part as a last
+  resort.
+- **Trees:** nearby posts lean onto a neighbour's trunk instead of each reaching the plate.
+- **Shape:** posts are thicker at the plate (`baseTaper`), with a ball at every bend
+  (`jointSphereScale`).
+- **Base:** the raft or skate is only under the posts that stand on the plate; a skate's edge
+  slopes in. `bedInterface` defaults to `skate`.
+
+The preview answer's supports carry `baseRadius`, `jointRadius` and `jointSphereRadius`. Preview
+with supports off and `"checkIslands": true` returns the parts' mid-air islands in `report`.
+
 ## Starting it
 
 | How | Command |
 | --- | --- |
+| The Rust engine (the engine package) | `ezslicer-engine.exe --engine` |
 | From the engine package (any Python 3.10+, embeddable too) | `python <package folder>/ezslicer_engine.py --engine` |
 | From the source | `python -m resin_slicer.engine --engine` (run in the folder that holds `resin_slicer`) |
 | From the portable app | `EZSlicer.exe --engine` |
