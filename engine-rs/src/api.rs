@@ -46,15 +46,33 @@ pub fn profile(name: &str) -> PrintConfig {
     }
 }
 
+/// {"type": "profiles", "profiles": {name: settings}}, the settings by their Python names
+/// (dataclasses.asdict(PrintConfig)), as the Python engine answers.
 pub fn profiles_json() -> Value {
-    let list: Vec<Value> = ["generic-2k", "elegoo-saturn-3-ultra", "elegoo-jupiter-2-16k", "small-test"]
-        .iter()
-        .map(|n| {
-            let c = profile(n);
-            json!({"id": n, "machineName": c.machine_name, "resolutionX": c.resolution_x, "resolutionY": c.resolution_y, "sizeX": c.size_x_mm, "sizeY": c.size_y_mm, "sizeZ": c.size_z_mm})
-        })
-        .collect();
-    json!({"type": "profiles", "profiles": list})
+    let mut map = serde_json::Map::new();
+    for n in ["generic-2k", "elegoo-saturn-3-ultra", "elegoo-jupiter-2-16k", "small-test"] {
+        let c = profile(n);
+        map.insert(
+            n.to_string(),
+            json!({
+                "resolution_x": c.resolution_x, "resolution_y": c.resolution_y,
+                "size_x_mm": c.size_x_mm, "size_y_mm": c.size_y_mm, "size_z_mm": c.size_z_mm,
+                "layer_height_mm": c.layer_height_mm, "exposure_time_s": c.exposure_time_s, "bottom_exposure_time_s": c.bottom_exposure_time_s,
+                "bottom_layers": c.bottom_layers, "transition_layers": c.transition_layers,
+                "lift_distance_mm": c.lift_distance_mm, "lift_speed_mm_min": c.lift_speed_mm_min,
+                "retract_distance_mm": c.retract_distance_mm, "retract_speed_mm_min": c.retract_speed_mm_min,
+                "wait_after_retract_s": c.wait_after_retract_s, "rest_before_lift_s": c.rest_before_lift_s, "rest_after_lift_s": c.rest_after_lift_s,
+                "lift_distance2_mm": c.lift_distance2_mm, "lift_speed2_mm_min": c.lift_speed2_mm_min,
+                "retract_distance2_mm": c.retract_distance2_mm, "retract_speed2_mm_min": c.retract_speed2_mm_min,
+                "bottom_lift_distance_mm": c.bottom_lift_distance_mm, "bottom_lift_speed_mm_min": c.bottom_lift_speed_mm_min,
+                "bottom_retract_distance_mm": c.bottom_retract_distance_mm, "bottom_retract_speed_mm_min": c.bottom_retract_speed_mm_min,
+                "light_pwm": c.light_pwm, "bottom_light_pwm": c.bottom_light_pwm,
+                "machine_name": c.machine_name, "resin_name": c.resin_name, "resin_density_g_ml": c.resin_density_g_ml,
+                "center_model": c.center_model, "max_pixels_per_layer": c.max_pixels_per_layer,
+            }),
+        );
+    }
+    json!({"type": "profiles", "profiles": map})
 }
 
 pub fn print_config(req: &Value) -> Result<PrintConfig> {
@@ -218,7 +236,11 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
     let cfg = print_config(req)?;
     let support = support_config(req)?;
     let parts = parts(req)?;
-    let p = pipeline::prepare(&parts, &cfg, &support, None, &manual_points(req), progress, cancel)?;
+    let mut p = pipeline::prepare(&parts, &cfg, &support, None, &manual_points(req), progress, cancel)?;
+    if !support.enabled && b(req, "checkIslands", false) {
+        // no supports: say which bits would start in mid-air
+        p.report = Some(crate::supports::planner::floating_islands(&p.prepared, &cfg, &support, progress, cancel)?);
+    }
     let bounds = p.prepared.mesh.bounds()?;
     let raft = if support.enabled { p.plan.base.as_ref().map(|b| b.json(support.raft_margin_mm)) } else { None };
     Ok(json!({

@@ -91,7 +91,7 @@ fn ctb_material(head: &[u8], path: &Path) -> Option<String> {
 }
 
 fn read_at(path: &Path, offset: u64, size: usize) -> Vec<u8> {
-    let mut read = || -> std::io::Result<Vec<u8>> {
+    let read = || -> std::io::Result<Vec<u8>> {
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut out = Vec::new();

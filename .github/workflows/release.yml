@@ -1,6 +1,7 @@
 # Builds a release from its tag (never from uncommitted work) and attaches the packages, each with
 # its .sha256:
-#   EZSlicer-Engine-<version>.zip          the headless engine (resin_slicer), for jET Hangar
+#   EZSlicer-Engine-<version>.zip          the headless engine for jET Hangar: ezslicer-engine.exe (Rust),
+#                                          and the Python engine (resin_slicer) for older Hangars
 #   EZSlicer-Windows-Portable-<version>.zip the app, with its own Python
 # Tags come from `npm run release -- <patch|minor|major> --push`.
 name: Release
@@ -35,6 +36,23 @@ jobs:
         run: python -m pip install pytest
       - name: Unit and contract tests
         run: python -m pytest -q
+      - name: Rust engine
+        shell: pwsh
+        run: |
+          cargo test --release --manifest-path engine-rs/Cargo.toml
+          cargo build --release --manifest-path engine-rs/Cargo.toml
+      - name: Contract tests on the Rust engine
+        shell: pwsh
+        run: |
+          $env:JET_ENGINE_TOKEN = 'ci-token'
+          $p = Start-Process engine-rs/target/release/ezslicer-engine.exe -ArgumentList '--engine' -RedirectStandardOutput rust-engine.out -PassThru -NoNewWindow
+          Start-Sleep -Seconds 2
+          $port = (Get-Content rust-engine.out -TotalCount 1 | ConvertFrom-Json).port
+          $env:EZSLICER_ENGINE_URL = "http://127.0.0.1:$port"
+          python -m pytest -q tests/contract
+          $code = $LASTEXITCODE
+          Stop-Process -Id $p.Id -Force
+          exit $code
       - name: Install
         run: npm ci
       - name: App package
@@ -42,7 +60,7 @@ jobs:
         run: ./tools/package_release.ps1
       # After the app: its vite build empties dist\, so the engine goes to its own folder.
       - name: Engine package
-        run: python tools/package_engine.py --out release-engine
+        run: python tools/package_engine.py --out release-engine --native engine-rs/target/release/ezslicer-engine.exe
       - name: Publish the release
         shell: pwsh
         env:

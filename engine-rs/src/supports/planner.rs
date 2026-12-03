@@ -247,12 +247,23 @@ fn vertical_hit(t: &[[f64; 3]; 3], x: f64, y: f64) -> Option<f64> {
     (l1 >= e && l2 >= e && l3 >= e).then(|| l1 * a[2] + l2 * b[2] + l3 * c[2])
 }
 
-/// A tip to place: where, which layer, how big an area needed it (for the report).
+/// A tip to place: where, and which layer.
 struct Contact {
     x: f64,
     y: f64,
     layer: usize,
     role: &'static str,
+}
+
+/// Without supports: the bits of the parts that start in mid-air (an island above the first
+/// layer). Printed like that they'd float off as loose cured resin, so Hangar won't slice them.
+pub fn floating_islands(prepared: &PreparedMesh, cfg: &PrintConfig, support: &SupportConfig, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<Report> {
+    let grid = Grid::build(prepared, cfg, cancel)?;
+    let mut report = Report::default();
+    // every island once, above the first layer (the first layer stands on the plate)
+    find_contacts(&grid, support, &[], progress, cancel, &mut report)?;
+    report.residual_islands.retain(|&(_, _, z, _)| z > grid.layer_h);
+    Ok(report)
 }
 
 pub fn plan(
@@ -271,6 +282,8 @@ pub fn plan(
     progress("support analysis: cutting the parts".into());
     let grid = Grid::build(prepared, cfg, cancel)?;
     let contacts = find_contacts(&grid, support, manual, progress, cancel, &mut report)?;
+    // the islands find_contacts noted all get tips; only failed routes stay unsupported
+    report.residual_islands.clear();
     progress(format!("placing {} supports", contacts.len()));
     let normals = Normals::new(prepared);
 
@@ -403,9 +416,20 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
                 let cells = flood(&need, w, h, start, &mut seen, stamp_id);
                 let area_mm2 = cells.len() as f64 * CELL_MM * CELL_MM;
                 // an island (nothing under it at all) always gets a tip, however small
-                let island = cells.iter().all(|&c| prev1[c] == 0);
+                // an island: in this layer it doesn't touch any part that the layers below
+                // hold (otherwise it's an overhang growing out of held part)
+                let held_part = |n: usize| cur[n] != 0 && reach[n] != 0;
+                let island = !cells.iter().any(|&c| {
+                    let (x, y) = (c % w, c / w);
+                    (x > 0 && held_part(c - 1)) || (x + 1 < w && held_part(c + 1)) || (y > 0 && held_part(c - w)) || (y + 1 < h && held_part(c + w))
+                });
                 if !island && cells.len() < min_island_cells.max(3) {
                     continue;
+                }
+                if island && cells.len() >= 2 {
+                    // noted for the no-supports check (floating_islands); a plan replaces these
+                    let (x, y) = grid.mm_of(cells[0] % w, cells[0] / w);
+                    report.residual_islands.push((x, y, (i as f64 + 0.5) * lh, area_mm2));
                 }
                 let boost = if support.peel_density_enabled { (1.0 + area_mm2 / support.peel_area_ref_mm2).sqrt().min(support.peel_max_boost) } else { 1.0 };
                 let s = spacing / boost;
@@ -444,7 +468,7 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
         }
         std::mem::swap(&mut prev1, &mut cur);
     }
-    let _ = report;
+
     Ok(contacts)
 }
 

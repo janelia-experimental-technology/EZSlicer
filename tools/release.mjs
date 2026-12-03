@@ -9,8 +9,8 @@
 //   npm run release -- minor --dry-run  show what would change, touch nothing
 //   --skip-tests                        skip pytest (unit + engine contract tests) and npm run check
 //
-// Version lives in package.json, package-lock.json, pyproject.toml and
-// resin_slicer/__init__.py (__version__); all four are updated together.
+// Version lives in package.json, package-lock.json, pyproject.toml, resin_slicer/__init__.py
+// (__version__) and engine-rs/Cargo.toml (the Rust engine); all five are updated together.
 // Tags are "v<version>", annotated, with the commits since the previous tag.
 // Pushing a tag runs .github/workflows/release.yml, which builds the engine and app packages
 // (each with a .sha256) from the tag and attaches them to a GitHub release.
@@ -76,7 +76,8 @@ const files = {
   packageJson: path.join(root, "package.json"),
   packageLock: path.join(root, "package-lock.json"),
   pyproject: path.join(root, "pyproject.toml"),
-  pyInit: path.join(root, "resin_slicer", "__init__.py")
+  pyInit: path.join(root, "resin_slicer", "__init__.py"),
+  cargo: path.join(root, "engine-rs", "Cargo.toml")
 };
 
 const pkg = JSON.parse(readFileSync(files.packageJson, "utf8"));
@@ -149,6 +150,7 @@ rewrite(files.packageLock, (text) => {
 });
 rewrite(files.pyproject, (text) => text.replace(/^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`));
 rewrite(files.pyInit, (text) => text.replace(/^(__version__\s*=\s*")[^"]+(")/m, `$1${version}$2`));
+rewrite(files.cargo, (text) => text.replace(/^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`));
 
 // Rebuild so the packaged renderer (dist/) shows the new version.
 try {
@@ -157,7 +159,7 @@ try {
   console.warn("release: vite build failed after the bump; run `npm run build` before packaging.");
 }
 
-git("add", files.packageJson, files.packageLock, files.pyproject, files.pyInit);
+git("add", files.packageJson, files.packageLock, files.pyproject, files.pyInit, files.cargo);
 git("commit", "-m", `Release ${tag}`);
 git("tag", "-a", tag, "-m", `EZSlicer ${tag}\n\n${changes}`);
 console.log(`\nCommitted and tagged ${tag}.`);
