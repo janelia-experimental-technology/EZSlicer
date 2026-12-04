@@ -113,6 +113,37 @@ impl Layer {
     }
 
     /// Add every span of other.
+    /// Take `other`'s pixels out of this layer (both normalized).
+    pub fn subtract(&mut self, other: &Layer) {
+        for (y, cut) in other.rows.iter().enumerate() {
+            if cut.is_empty() || y >= self.rows.len() || self.rows[y].is_empty() {
+                continue;
+            }
+            debug_assert!(!self.dirty[y] && !other.dirty[y], "normalize before subtracting");
+            let mut out: Vec<Span> = Vec::with_capacity(self.rows[y].len() + cut.len());
+            let mut k = 0;
+            for &(mut a, b) in &self.rows[y] {
+                while k < cut.len() && cut[k].1 <= a {
+                    k += 1;
+                }
+                let mut j = k;
+                while a < b {
+                    if j >= cut.len() || cut[j].0 >= b {
+                        out.push((a, b));
+                        break;
+                    }
+                    let (c0, c1) = cut[j];
+                    if c0 > a {
+                        out.push((a, c0.min(b)));
+                    }
+                    a = a.max(c1);
+                    j += 1;
+                }
+            }
+            self.rows[y] = out;
+        }
+    }
+
     pub fn or_with(&mut self, other: &Layer) {
         for (y, row) in other.rows.iter().enumerate() {
             if !row.is_empty() {

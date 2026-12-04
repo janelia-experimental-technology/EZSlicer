@@ -350,7 +350,7 @@ fn round3(v: f64) -> f64 {
 
 /// For each cell inside, the distance (mm) to the nearest cell outside: an exact Euclidean
 /// distance transform (Felzenszwalb & Huttenlocher, two 1-D passes).
-fn distance_to_outside(inside: &[bool], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn distance_to_outside(inside: &[bool], w: usize, h: usize) -> Vec<f32> {
     const INF: f64 = 1e20;
     let mut g = vec![0f64; w * h];
     for i in 0..w * h {
