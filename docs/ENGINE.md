@@ -94,6 +94,16 @@ bridge's messages, including the `type` field.
 | `GET /api/v1/info` | engine id, version, API version, commit, date, Python | `info` |
 | `GET /api/v1/profiles` | built-in machine profiles | `profiles` |
 | `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`); with `previewPlan` (`supports`, `braces`, as for slice) it plans nothing and makes only the base and the name again for those supports (0.6.0+) | `preview` |
+- **Hollowing** (`hollow`, preview and slice): `{ enabled, wallThickness (2 mm), infill: "gyroid" | "none",
+  infillCell (8 mm), infillWall (0.8 mm), drainHoles (true), drainDiameter (3 mm) }`. The part keeps a
+  shell `wallThickness` thick all round, top and bottom too: a cell is emptied when it's further than
+  that from the layer's outline in its own layer and in every layer within that distance above and
+  below. A gyroid lattice (sin x cos y + sin y cos z + sin z cos x = 0, `infillCell` its period, about
+  `infillWall` thick) stays inside: it holds the shell's inner ceilings up and lets resin through. Each
+  closed cavity gets a drain hole at its lowest point (straight down through the wall to the outside,
+  from the lowest layer the hole's width fits in) and a vent as far from it as fits, so it doesn't
+  act as a suction cup. Supports whose tips would land in a hole are dropped. The answer's
+  `hollow: { cavities, removedMm3, wallThickness, holes: [{ x, y, zTop, zBottom, radius }] }`.
 - **Auto supports:** give `support.candidates` (support objects, lightest first) and preview tries
   them in turn. It keeps the first whose tips hold the biggest layer's peel, else the last, and adds
   `auto: { picked, tried: [{ index, peelStressMpa, tips, holds }], limitMpa, pressureMpa }`. The

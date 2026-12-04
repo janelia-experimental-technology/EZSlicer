@@ -5,6 +5,7 @@ pub mod api;
 pub mod config;
 pub mod error;
 pub mod formats;
+pub mod hollow;
 pub mod layer;
 pub mod mesh;
 pub mod pipeline;

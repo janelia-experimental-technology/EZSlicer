@@ -45,6 +45,8 @@ pub struct Prepared {
     pub plan: Plan,
     pub report: Option<planner::Report>,
     pub model_lift: f64,
+    /// what hollowing empties from each layer (shell, infill, drain holes), if asked for
+    pub hollow: Option<crate::hollow::HollowPlan>,
 }
 
 fn place(parts: &Parts, cfg: &PrintConfig, lift: f64) -> Result<PreparedMesh> {
@@ -70,7 +72,7 @@ pub fn prepare(
     let prepared = place(parts, cfg, lift)?;
     progress(format!("prepared mesh: {} layers", prepared.layer_count));
     if !support.enabled {
-        return Ok(Prepared { plan: Plan::empty(support), prepared, report: None, model_lift: 0.0 });
+        return Ok(Prepared { plan: Plan::empty(support), prepared, report: None, model_lift: 0.0, hollow: None });
     }
     let (plan, report) = match given {
         Some(p) => {
@@ -86,9 +88,9 @@ pub fn prepare(
     if !plan.has_geometry() && lift > 0.0 {
         progress("no support structure generated; dropping model to build plate".into());
         let prepared = place(parts, cfg, 0.0)?;
-        return Ok(Prepared { prepared, plan: Plan::empty(support), report, model_lift: 0.0 });
+        return Ok(Prepared { prepared, plan: Plan::empty(support), report, model_lift: 0.0, hollow: None });
     }
-    Ok(Prepared { prepared, plan, report, model_lift: lift })
+    Ok(Prepared { prepared, plan, report, model_lift: lift, hollow: None })
 }
 
 pub struct SliceOutput {
@@ -129,6 +131,9 @@ pub fn slice(
                 return Err(EngineError::canceled());
             }
             let mut layer = render_layer(&p.prepared, cfg, i);
+            if let Some(h) = &p.hollow {
+                h.cut(&mut layer, cfg, i);
+            }
             supports::stamp(&mut layer, cfg, &p.plan, i);
             layer.normalize();
             let on = layer.count_on();

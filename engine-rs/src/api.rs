@@ -301,7 +301,8 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
                 break;
             }
         }
-        let (i, p, support) = kept.expect("a candidate");
+        let (i, mut p, support) = kept.expect("a candidate");
+        hollow_into(&mut p, &cfg, &support, req, progress, cancel)?;
         let mut answer = preview_answer(&cfg, &support, p)?;
         answer["auto"] = json!({ "picked": i, "tried": tried, "limitMpa": crate::supports::planner::TIP_STRESS_LIMIT_MPA, "pressureMpa": crate::supports::planner::PEEL_PRESSURE_MPA });
         return Ok(answer);
@@ -316,7 +317,23 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
         // no supports: say which bits would start in mid-air
         p.report = Some(crate::supports::planner::floating_islands(&p.prepared, &cfg, &support, progress, cancel)?);
     }
+    hollow_into(&mut p, &cfg, &support, req, progress, cancel)?;
     preview_answer(&cfg, &support, p)
+}
+
+/// Hollow the parts if the request asks (its `hollow`), and drop the supports whose tips would land in a
+/// drain hole (there's nothing there to hold), making the base again for the rest.
+fn hollow_into(p: &mut pipeline::Prepared, cfg: &PrintConfig, support: &SupportConfig, req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<()> {
+    p.hollow = crate::hollow::plan(&p.prepared, cfg, &crate::hollow::HollowConfig::from_json(req.get("hollow"))?, progress, cancel)?;
+    if let Some(h) = &p.hollow {
+        let before = p.plan.supports.len();
+        p.plan.supports.retain(|s| !h.in_hole(s.tip[0], s.tip[1], s.tip[2], s.tip_radius));
+        if p.plan.supports.len() != before {
+            progress(format!("{} supports dropped: their tips were in drain holes", before - p.plan.supports.len()));
+            p.plan.base = crate::supports::base::BasePlan::for_supports(&p.plan.supports, cfg, support);
+        }
+    }
+    Ok(())
 }
 
 fn preview_answer(cfg: &PrintConfig, support: &SupportConfig, p: pipeline::Prepared) -> Result<Value> {
@@ -335,6 +352,7 @@ fn preview_answer(cfg: &PrintConfig, support: &SupportConfig, p: pipeline::Prepa
         "supportCount": p.plan.supports.len(),
         "materialLiftMm": p.model_lift,
         "report": p.report.map(|r| r.json()).unwrap_or_else(|| crate::supports::planner::Report::default().json()),
+        "hollow": p.hollow.as_ref().map(|h| h.json()),
     }))
 }
 
@@ -353,7 +371,8 @@ pub fn slice(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBoo
     // the supports Hangar shows, sliced exactly (what you see is what you print)
     let given = req.get("previewPlan").filter(|v| v.is_object()).map(|v| plan_from_preview(v, &cfg, &support));
     let given = given.filter(|g| g.has_geometry() || support.bed_interface.is_base());
-    let p = pipeline::prepare(&parts, &cfg, &support, given, &manual_points(req), progress, cancel)?;
+    let mut p = pipeline::prepare(&parts, &cfg, &support, given, &manual_points(req), progress, cancel)?;
+    hollow_into(&mut p, &cfg, &support, req, progress, cancel)?;
     let out = pipeline::slice(&p, &cfg, format, &output, Some(&preview_dir), scale, progress, cancel)?;
     Ok(json!({
         "type": "done",
