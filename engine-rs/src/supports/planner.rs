@@ -559,7 +559,9 @@ fn fill_dense(layer: &Layer, w: usize, out: &mut [u8]) {
 
 /// Every cell within `r` cells of the layer's pixels.
 fn dilate_into(layer: &Layer, w: usize, h: usize, r: f64, out: &mut [u8]) {
-    let ri = r.ceil() as i64;
+    // (r is often a whole number plus rounding error, 1.0000000000000002: that must stay 1 cell, not
+    // become 2, or the allowed overhang doubles and slopes up to about 27 degrees go unsupported)
+    let ri = (r - 1e-6).ceil().max(0.0) as i64;
     for y in 0..h as i64 {
         let spans = layer.row(y as usize);
         if spans.is_empty() {
@@ -634,8 +636,12 @@ fn tip_and_joint(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &Su
     // a joint must be above the base, on the plate, and not inside the part
     let room = |j: &[f64; 3]| j[2] > support.bed_interface_thickness_mm + r && on_plate(j) && !grid.layer_at(j[2]).is_some_and(|l| grid.disk_hits(l, j[0], j[1], 0.0));
     let along = [c.x + hx * angle.sin() * tl, c.y + hy * angle.sin() * tl, tip_z - angle.cos() * tl];
-    // along the normal if that tip is clear of the part; else straight down (as before)
-    if room(&along) && grid.rod_clear(along, tip, r, tip_r, along[2], tip_z - 3.0 * lh, 0.0) {
+    // along the normal if that tip is clear of the part; else straight down (as before). Only the
+    // joint's end of the tip is checked: near the contact the part's own surface is within the tip's
+    // width wherever the surface curves or slopes (a sphere's underside), so checking all the way up
+    // turned nearly every leaning tip back to straight down.
+    let check_to = along[2] + (tip_z - along[2]) * 0.6;
+    if room(&along) && grid.rod_clear(along, tip, r, tip_r, along[2], check_to.min(tip_z - 3.0 * lh), 0.0) {
         return Some((tip, along, n, tip_r));
     }
     // straight down, shorter where the part is close under the tip
@@ -1003,5 +1009,57 @@ mod tip_aim_tests {
         let (n, r) = normals.aim(10.0, 10.0, 10.0, 0.18);
         assert!(r < 0.18);
         assert!(deg_from_down(n) < 25.0, "rough: average normal {:.1} deg", deg_from_down(n));
+    }
+}
+
+
+#[cfg(test)]
+mod overhang_tests {
+    use super::*;
+    use crate::mesh::Mesh;
+
+    /// A 20 x 20 x 4 mm slab tipped `deg` about x (its underside slopes at `deg`), on the plate.
+    fn slab(deg: f64) -> Mesh {
+        let (c, s) = (deg.to_radians().cos(), deg.to_radians().sin());
+        let r = |[x, y, z]: [f64; 3]| [100.0 + x, 70.0 + y * c - z * s, 12.0 + y * s + z * c];
+        let v: Vec<[f64; 3]> = [[-10.0, -10.0, -2.0], [10.0, -10.0, -2.0], [10.0, 10.0, -2.0], [-10.0, 10.0, -2.0], [-10.0, -10.0, 2.0], [10.0, -10.0, 2.0], [10.0, 10.0, 2.0], [-10.0, 10.0, 2.0]].into_iter().map(r).collect();
+        let faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+        let zmin = v.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        Mesh { triangles: faces.iter().map(|f| [0, 1, 2].map(|k| { let p = v[f[k]]; [p[0], p[1], p[2] - zmin] })).collect() }
+    }
+
+    fn plan_for(mesh: &Mesh) -> Plan {
+        let cfg = crate::api::profile("elegoo-jupiter-2-16k");
+        let prepared = crate::slicing::prepare_mesh(mesh, &cfg, 5.0, (0.0, 0.0), true).unwrap();
+        let support = SupportConfig { overhang_angle_deg: 45.0, support_spacing_mm: 4.0, tree_supports_enabled: false, ..Default::default() };
+        plan(&prepared, &cfg, &support, &[], &|_| {}, &AtomicBool::new(false)).unwrap().0
+    }
+
+    #[test]
+    fn a_whole_cell_of_reach_stays_one_cell() {
+        // 2 layers x 0.05 mm / 0.1 mm cells comes out as 1.0000000000000002
+        let mut l = Layer::new(10, 10);
+        l.set_span(5, 5, 5);
+        l.normalize();
+        let mut out = vec![0u8; 100];
+        dilate_into(&l, 10, 10, 2.0 * 0.05 / 0.1, &mut out);
+        assert_eq!(out[3 * 10 + 5], 0, "two rows away is not reached");
+        assert_eq!(out[4 * 10 + 5], 1, "one row away is");
+    }
+
+    #[test]
+    fn a_30_degree_underside_is_supported_with_tips_square_to_it() {
+        // flatter than the 45 degree overhang angle: it needs supports all over, not just at its edge
+        let p = plan_for(&slab(30.0));
+        let under: Vec<&Support> = p.supports.iter().filter(|s| s.role == "overhang").collect();
+        assert!(under.len() >= 20, "{} supports on the underside", under.len());
+        for s in &under {
+            let (dx, dy, dz) = (s.tip[0] - s.joint[0], s.tip[1] - s.joint[1], s.tip[2] - s.joint[2]);
+            let lean = (dx.hypot(dy)).atan2(dz).to_degrees();
+            assert!((lean - 30.0).abs() < 4.0, "tip leans {lean:.1} deg, the surface 30");
+        }
+        // steeper than the overhang angle (60 degrees from the plate): it holds itself up
+        let steep = plan_for(&slab(60.0));
+        assert!(steep.supports.iter().filter(|s| s.role == "overhang").count() < under.len() / 2);
     }
 }
