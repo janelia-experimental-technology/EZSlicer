@@ -1062,4 +1062,15 @@ mod overhang_tests {
         let steep = plan_for(&slab(60.0));
         assert!(steep.supports.iter().filter(|s| s.role == "overhang").count() < under.len() / 2);
     }
+    #[test]
+    fn densities_set_the_spacing_and_how_much_denser_big_areas_get() {
+        let sc = crate::api::support_config(&serde_json::json!({ "support": { "minDensity": 6.25, "maxDensity": 25.0 } })).unwrap();
+        assert!((sc.support_spacing_mm - 4.0).abs() < 1e-9, "6.25 per cm2 is a 4 mm grid");
+        assert!((sc.peel_max_boost - 2.0).abs() < 1e-9, "four times as dense: half the spacing");
+        assert!(crate::api::support_config(&serde_json::json!({ "support": { "minDensity": 10.0, "maxDensity": 5.0 } })).is_err());
+        assert!(crate::api::support_config(&serde_json::json!({ "support": { "maxDensity": 5.0 } })).is_err());
+        // spacing still works on its own
+        assert_eq!(crate::api::support_config(&serde_json::json!({ "support": { "spacing": 3.0 } })).unwrap().support_spacing_mm, 3.0);
+    }
+
 }

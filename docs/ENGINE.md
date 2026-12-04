@@ -16,7 +16,9 @@ Since 0.4 there are two engines behind the same API:
 The Rust engine plans supports its own way (`engine-rs/src/supports/`):
 
 - **Tips:** placed over new islands and overhangs about `spacing` apart, closer together on big
-  flat areas.
+  flat areas (peel density). Or give densities in supports per cm²: `minDensity`, the fewest
+  anywhere, and `maxDensity`, the most, which big flat areas approach (they set `spacing` =
+  10 / √minDensity and `peelMaxBoost` = √(maxDensity / minDensity)).
 - **Posts:** straight down to the plate, leaning past the part, or standing on the part as a last
   resort.
 - **Trees:** nearby posts lean onto a neighbour's trunk instead of each reaching the plate.

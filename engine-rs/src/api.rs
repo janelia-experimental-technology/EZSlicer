@@ -133,7 +133,7 @@ pub fn support_config(req: &Value) -> Result<SupportConfig> {
     } else {
         f(&sv, "sphericalContactInset", contact_d * 0.5)?
     };
-    let sc = SupportConfig {
+    let mut sc = SupportConfig {
         enabled: b(&sv, "enabled", true),
         model_lift_mm: f(&sv, "modelLift", 5.0)?,
         mesh_minima_enabled: b(&sv, "meshMinimaEnabled", true),
@@ -186,6 +186,26 @@ pub fn support_config(req: &Value) -> Result<SupportConfig> {
         base_taper: f(&sv, "baseTaper", d.base_taper)?,
         joint_sphere_scale: f(&sv, "jointSphereScale", d.joint_sphere_scale)?,
     };
+    // Densities (supports per cm²), in place of spacing: the fewest anywhere (minDensity, on small
+    // patches) and the most (maxDensity, on big flat areas, where peel density pushes toward it). The
+    // planner works in spacing, so they become its spacing and its densest boost: a grid `s` mm apart
+    // holds 100 / s² per cm², and density goes as the boost squared.
+    let min_d = sv.get("minDensity").and_then(|v| v.as_f64());
+    let max_d = sv.get("maxDensity").and_then(|v| v.as_f64());
+    if let Some(min) = min_d {
+        if !(min > 0.0 && min.is_finite()) {
+            return Err(EngineError::config("minDensity must be a positive number of supports per cm²"));
+        }
+        sc.support_spacing_mm = 10.0 / min.sqrt();
+        if let Some(max) = max_d {
+            if !(max >= min && max.is_finite()) {
+                return Err(EngineError::config("maxDensity must be at least minDensity"));
+            }
+            sc.peel_max_boost = (max / min).sqrt();
+        }
+    } else if max_d.is_some() {
+        return Err(EngineError::config("maxDensity needs minDensity"));
+    }
     sc.validate()?;
     Ok(sc)
 }
