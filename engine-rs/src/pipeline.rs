@@ -135,7 +135,7 @@ pub fn prepare_parts(
                         for (i, sc) in cands.iter().enumerate() {
                             let (pl, r) = planner::plan(&own, cfg, sc, &[], progress, cancel)?;
                             let ok = r.peel_stress_mpa <= planner::TIP_STRESS_LIMIT_MPA;
-                            tried.push(json!({ "index": i, "peelStressMpa": if r.peel_stress_mpa.is_finite() { json!((r.peel_stress_mpa * 1000.0).round() / 1000.0) } else { serde_json::Value::Null }, "tips": pl.supports.len(), "holds": ok }));
+                            tried.push(json!({ "index": i, "peelStressMpa": if r.peel_stress_mpa.is_finite() { json!((r.peel_stress_mpa * 1000.0).round() / 1000.0) } else { serde_json::Value::Null }, "tips": pl.tip_count(), "holds": ok }));
                             kept = Some((i, pl, r));
                             if ok {
                                 break;
@@ -149,7 +149,7 @@ pub fn prepare_parts(
                 let stress = r.peel_stress_mpa;
                 infos.push(json!({
                     "index": k, "choice": if picked.is_some() { "auto" } else { "profile" }, "picked": picked, "tried": tried,
-                    "tips": one.supports.len(),
+                    "tips": one.tip_count(),
                     "peelStressMpa": if stress.is_finite() { json!((stress * 1000.0).round() / 1000.0) } else { serde_json::Value::Null },
                     "holds": stress <= planner::TIP_STRESS_LIMIT_MPA,
                 }));
@@ -158,6 +158,7 @@ pub fn prepare_parts(
                 report.failed_routes += r.failed_routes;
                 report.residual_islands.extend(r.residual_islands);
                 report.trees += r.trees;
+                report.slenderness = report.slenderness.max(r.slenderness);
                 report.unreached_overhangs += r.unreached_overhangs;
                 report.tip_contact_mm2 += r.tip_contact_mm2;
                 report.peak_layer_mm2 = report.peak_layer_mm2.max(r.peak_layer_mm2);
@@ -169,7 +170,7 @@ pub fn prepare_parts(
                     *a += b;
                 }
             }
-            report.tips = plan.supports.len();
+            report.tips = plan.tip_count();
             report.layer_areas_mm2 = areas;
             (plan, Some(report))
         }

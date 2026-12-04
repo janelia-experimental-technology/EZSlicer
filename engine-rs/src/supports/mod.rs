@@ -107,6 +107,11 @@ impl Plan {
         }
     }
 
+    /// supports with a tip on the part (not the trunks branches meet on)
+    pub fn tip_count(&self) -> usize {
+        self.supports.iter().filter(|s| s.role != planner::COLUMN_ROLE).count()
+    }
+
     pub fn has_geometry(&self) -> bool {
         !self.supports.is_empty() || !self.braces.is_empty()
     }
@@ -248,6 +253,9 @@ pub fn stamp(layer: &mut Layer, cfg: &PrintConfig, plan: &Plan, index: usize) {
 /// plan's ratio (a sphere tip's own ball is 1.6 times the tip), its centre `tip_ball_depth` into the
 /// part along the surface's normal (the normal points out of the part).
 pub fn tip_ball(s: &Support, plan: &Plan) -> ([f64; 3], f64) {
+    if s.role == planner::COLUMN_ROLE {
+        return (s.tip, 0.0); // a trunk has no tip of its own
+    }
     let r = match s.tip_type {
         TipType::Sphere => s.tip_radius * 1.6,
         TipType::Cylinder => s.joint_radius,
@@ -305,6 +313,10 @@ pub fn brace_json(b: &Brace, cfg: &PrintConfig) -> Value {
     })
 }
 
+fn kind_of(e: &Value) -> Kind {
+    Kind::parse(e.get("kind").and_then(|v| v.as_str()).unwrap_or("bed"))
+}
+
 fn num(v: &Value, k: &str) -> Option<f64> {
     v.get(k).and_then(|x| x.as_f64())
 }
@@ -327,7 +339,8 @@ pub fn plan_from_preview(payload: &Value, cfg: &PrintConfig, support: &SupportCo
             joint_radius: post * num(e, "trunkScale").unwrap_or(1.0),
             base_radius: num(e, "baseRadius").unwrap_or(post * num(e, "trunkScale").unwrap_or(1.0)),
             kind: Kind::parse(e.get("kind").and_then(|v| v.as_str()).unwrap_or("bed")),
-            role: "previewed",
+            // a trunk's tip is its joint (planner::column)
+            role: if joint == [x, y, z] && kind_of(e) == Kind::Bed { planner::COLUMN_ROLE } else { "previewed" },
             load: e.get("load").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
             tip_type: e.get("tipType").and_then(|v| v.as_str()).and_then(|s| TipType::parse(s).ok()).unwrap_or(support.tip_type),
             normal: [num(&n, "x").unwrap_or(0.0), num(&n, "y").unwrap_or(0.0), num(&n, "z").unwrap_or(-1.0)],

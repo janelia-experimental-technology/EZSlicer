@@ -332,7 +332,7 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
             let p = pipeline::prepare(&parts, &cfg, &support, None, &manual_points(&one), progress, cancel)?;
             let stress = p.report.as_ref().map(|r| r.peel_stress_mpa).unwrap_or(0.0);
             let ok = stress <= crate::supports::planner::TIP_STRESS_LIMIT_MPA;
-            tried.push(json!({ "index": i, "peelStressMpa": if stress.is_finite() { json!((stress * 1000.0).round() / 1000.0) } else { Value::Null }, "tips": p.plan.supports.len(), "holds": ok }));
+            tried.push(json!({ "index": i, "peelStressMpa": if stress.is_finite() { json!((stress * 1000.0).round() / 1000.0) } else { Value::Null }, "tips": p.plan.tip_count(), "holds": ok }));
             kept = Some((i, p, support));
             if ok {
                 break;
@@ -386,7 +386,7 @@ fn preview_answer(cfg: &PrintConfig, support: &SupportConfig, p: pipeline::Prepa
         "supports": p.plan.supports.iter().map(|s| support_json(s, &cfg, &support)).collect::<Vec<_>>(),
         "braces": p.plan.braces.iter().map(|b| brace_json(b, &cfg)).collect::<Vec<_>>(),
         "raft": raft,
-        "supportCount": p.plan.supports.len(),
+        "supportCount": p.plan.tip_count(),
         "materialLiftMm": p.model_lift,
         "report": p.report.map(|r| r.json()).unwrap_or_else(|| crate::supports::planner::Report::default().json()),
         "hollow": p.hollow.as_ref().map(|h| h.json()),

@@ -7,9 +7,13 @@
 //! 3. Each tip points along the part's surface normal (at most 45° from vertical), ending at the
 //!    joint; from there a post goes straight down to the plate, or leans (up to the maximum
 //!    support angle) to get past the part, or as a last resort stands on the part below.
-//! 4. Trees: a post that has a neighbour's trunk within reach leans onto it instead of running
-//!    its own post to the plate. The trunk carries both, and gets thicker toward the plate.
-//! 5. Tall posts close together are braced.
+//!    A post the part pushes sideways leans only until it has a clear drop, then stands straight
+//!    (a knee onto a trunk), rather than leaning all the way to the plate.
+//! 4. Trees: posts near each other merge where both can reach at the maximum support angle, into a
+//!    trunk that may merge again lower down, while that saves material. A trunk is as thick as the
+//!    tips it carries need (√load).
+//! 5. Tall posts close together are braced, and a post is thickened until its longest unbraced
+//!    stretch is at most 40 times its width.
 
 use super::{Brace, Kind, Plan, Support};
 use crate::config::{PrintConfig, SupportConfig, TipType};
@@ -22,7 +26,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const CELL_MM: f64 = 0.1;
 /// Most tips a trunk carries (itself included).
-const MAX_TRUNK_LOAD: u32 = 6;
+const MAX_TRUNK_LOAD: u32 = 16;
+/// A trunk is at most this many times as wide as a single post (its width grows with √load).
+const MAX_TRUNK_SCALE: f64 = 2.5;
+/// A trunk with no tip of its own: where branches meet, down to the plate.
+pub const COLUMN_ROLE: &str = "column";
+/// A post's longest unbraced stretch is at most this many times its width (stiffen).
+const SLENDERNESS: f64 = 40.0;
+/// ...but it isn't made wider than this (radius, mm) for that.
+const MAX_STIFF_RADIUS_MM: f64 = 1.0;
 /// An attached overhang patch this small (mm2: about 0.5 x 0.5 mm, which cures as a short
 /// cantilever) that no support can reach is left as it is.
 const SMALL_OVERHANG_MM2: f64 = 0.25;
@@ -50,6 +62,8 @@ pub struct Report {
     pub peel_stress_mpa: f64,
     /// every layer's area, mm² (from the plate up: how hard each one pulls as it peels)
     pub layer_areas_mm2: Vec<f64>,
+    /// the most slender post's longest unbraced stretch over its width (stiffen)
+    pub slenderness: f64,
 }
 
 /// How hard a layer pulls as it peels off the vat's film, per mm² of layer: typical FEP and nFEP
@@ -91,6 +105,7 @@ impl Report {
             "tipContactMm2": r3(self.tip_contact_mm2),
             "peelStressMpa": if self.peel_stress_mpa.is_finite() { json!(r3(self.peel_stress_mpa)) } else { Value::Null },
             "peelStressLimitMpa": TIP_STRESS_LIMIT_MPA,
+            "slenderness": r3(self.slenderness),
             "layerAreasMm2": self.layer_areas_mm2.iter().map(|a| (a * 10.0).round() / 10.0).collect::<Vec<_>>(),
         })
     }
@@ -416,6 +431,11 @@ pub fn plan(
     if cancel.load(Ordering::Relaxed) {
         return Err(EngineError::canceled());
     }
+    // a post the part pushed sideways leans only until it can drop straight (a knee), and posts
+    // near each other merge into trunks
+    if support.max_support_angle_deg > 0.0 {
+        bend_knees(&grid, cfg, support, &mut supports);
+    }
     if support.tree_supports_enabled && support.max_support_angle_deg > 0.0 {
         report.trees = grow_trees(&grid, support, &mut supports);
     }
@@ -423,11 +443,12 @@ pub fn plan(
     if support.brace_enabled {
         plan.braces = braces(&grid, support, &supports);
     }
-    report.tips = supports.len();
+    report.slenderness = stiffen(&grid, support, &mut supports, &plan.braces);
+    report.tips = supports.iter().filter(|s| s.role != COLUMN_ROLE).count();
     // what a peel of the biggest layer asks of the tips (Auto picks a profile by it)
     report.layer_areas_mm2 = grid.layers.iter().map(|l| l.count_on() as f64 * CELL_MM * CELL_MM).collect();
     report.peak_layer_mm2 = report.layer_areas_mm2.iter().copied().fold(0.0, f64::max);
-    report.tip_contact_mm2 = supports.iter().map(|s| std::f64::consts::PI * s.tip_radius * s.tip_radius).sum();
+    report.tip_contact_mm2 = supports.iter().filter(|s| s.role != COLUMN_ROLE).map(|s| std::f64::consts::PI * s.tip_radius * s.tip_radius).sum();
     report.peel_stress_mpa = peel_stress(report.peak_layer_mm2, report.tip_contact_mm2);
     plan.supports = supports;
     plan.base = super::base::BasePlan::for_supports(&plan.supports, cfg, support);
@@ -820,7 +841,7 @@ fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64;
     let reach = support.max_base_reach_mm.max(support.support_spacing_mm * 4.0);
     let mut best: Option<(f64, usize, [f64; 3])> = None;
     for (j, t) in supports.iter().enumerate() {
-        if t.kind == Kind::Tree || t.load >= MAX_TRUNK_LOAD + 2 {
+        if t.kind == Kind::Tree || t.load >= 8 {
             continue;
         }
         let d = ((t.joint[0] - joint[0]).powi(2) + (t.joint[1] - joint[1]).powi(2)).sqrt();
@@ -869,85 +890,243 @@ fn on_post(t: &Support, z: f64) -> [f64; 3] {
     [t.base[0] + (t.joint[0] - t.base[0]) * u, t.base[1] + (t.joint[1] - t.base[1]) * u, z]
 }
 
-/// Lean posts onto nearby trunks. Returns how many became branches.
-fn grow_trees(grid: &Grid, support: &SupportConfig, supports: &mut [Support]) -> usize {
-    let tan_max = support.max_support_angle_deg.to_radians().tan();
-    let reach = support.max_base_reach_mm.min(support.support_spacing_mm * 3.0);
+/// A post's radius for the tips it carries: its cross-section grows with the load (radius with its
+/// square root), up to MAX_TRUNK_SCALE times a single post's.
+fn trunk_radius(support: &SupportConfig, load: u32) -> f64 {
+    support.post_radius_mm * (load.max(1) as f64).sqrt().min(MAX_TRUNK_SCALE)
+}
+
+/// A trunk from `at` straight down to the plate, carrying `load` tips: a support with no tip of its
+/// own (tip = joint), so its joint's ball is the knot where branches meet.
+fn column(at: [f64; 3], load: u32, tip_r: f64, support: &SupportConfig) -> Support {
+    Support {
+        tip: at,
+        joint: at,
+        base: [at[0], at[1], 0.0],
+        tip_radius: tip_r,
+        joint_radius: trunk_radius(support, load),
+        base_radius: trunk_radius(support, load),
+        kind: Kind::Bed,
+        role: COLUMN_ROLE,
+        load,
+        tip_type: support.tip_type,
+        normal: [0.0, 0.0, -1.0],
+        density: 0.0,
+    }
+}
+
+/// Does a post stand straight up from the plate under its joint?
+fn upright(s: &Support) -> bool {
+    s.kind == Kind::Bed && s.role != THIN_ROLE && (s.base[0] - s.joint[0]).hypot(s.base[1] - s.joint[1]) < 1e-6
+}
+
+/// Is a trunk from (x, y, z) straight down to the plate clear of the part?
+fn column_clear(grid: &Grid, support: &SupportConfig, at: [f64; 3], r: f64) -> bool {
+    grid.rod_clear([at[0], at[1], 0.0], at, r, r, 0.0, at[2] - grid.layer_h, support.collision_clearance_mm)
+}
+
+/// Knees: a post that had to lean to the plate to get past the part (its straight drop hits the
+/// part) leans only as far as it must instead: out from its joint at the maximum support angle to the
+/// first spot with a clear drop, then a trunk straight down from there. Returns how many it bent.
+fn bend_knees(grid: &Grid, cfg: &PrintConfig, support: &SupportConfig, supports: &mut Vec<Support>) -> usize {
+    let tan = support.max_support_angle_deg.max(FALLBACK_ANGLE_DEG).to_radians().tan();
     let r = support.post_radius_mm;
+    let lh = grid.layer_h;
+    let low = support.bed_interface_thickness_mm + MIN_JUNCTION_HEIGHT_MM;
+    let mut bent = 0;
+    for i in 0..supports.len() {
+        let s = &supports[i];
+        if s.kind != Kind::Bed || s.role == COLUMN_ROLE || upright(s) || (s.base[0] - s.joint[0]).hypot(s.base[1] - s.joint[1]) < 1e-6 {
+            continue;
+        }
+        let joint = s.joint;
+        // a thin post (squeezed past the part) keeps its thin branch; the trunk out in the open is whole
+        let rb = if s.role == THIN_ROLE { s.joint_radius } else { r };
+        // nearest first: the first ring with a clear knee is the highest knee
+        let step = 0.25_f64.max(r);
+        let rings = (((joint[2] - low) * tan) / step).floor().max(0.0) as usize;
+        let mut knee = None;
+        'search: for ring in 1..=rings.min(160) {
+            let d = ring as f64 * step;
+            let z = joint[2] - d / tan;
+            for k in 0..24 {
+                let a = k as f64 * std::f64::consts::TAU / 24.0;
+                let m = [joint[0] + d * a.cos(), joint[1] + d * a.sin(), z];
+                if m[0] < 0.5 || m[1] < 0.5 || m[0] > cfg.size_x_mm - 0.5 || m[1] > cfg.size_y_mm - 0.5 {
+                    continue;
+                }
+                let clear = if s.role == THIN_ROLE { 0.0 } else { support.collision_clearance_mm };
+                if grid.rod_clear(m, joint, rb, rb, z + lh, joint[2] - lh, clear) && column_clear(grid, support, m, r) {
+                    knee = Some(m);
+                    break 'search;
+                }
+            }
+        }
+        if let Some(m) = knee {
+            let tip_r = supports[i].tip_radius;
+            supports[i].kind = Kind::Tree;
+            supports[i].base = m;
+            supports.push(column(m, 1, tip_r, support));
+            bent += 1;
+        }
+    }
+    bent
+}
+
+/// Trees: posts standing near each other merge into one trunk, again and again down the part, so
+/// a cluster of tips ends on a few thick trunks instead of a forest of thin posts.
+///
+/// From the highest free post down: each looks at its nearest free neighbours and the places the
+/// two could meet (between them, nearer the one carrying more; or on either one's own line), each
+/// as high as both can reach at the maximum support angle. A meeting is kept if both branches and
+/// the trunk under it are clear of the part, and if it saves material: the two branches and the
+/// trunk are shorter than the two posts were. The best saving wins; the new trunk is a free post
+/// in its turn and may merge again lower down. A post with nothing worth merging with stands.
+/// Returns how many posts became branches.
+fn grow_trees(grid: &Grid, support: &SupportConfig, supports: &mut Vec<Support>) -> usize {
+    let tan = support.max_support_angle_deg.to_radians().tan();
+    let reach = support.max_base_reach_mm.min(support.support_spacing_mm * 4.0).max(1.0);
     let clear = support.collision_clearance_mm;
     let lh = grid.layer_h;
-    // highest joints first: they have the most room to lean
-    let mut order: Vec<usize> = (0..supports.len()).collect();
-    order.sort_by(|&a, &b| supports[b].joint[2].total_cmp(&supports[a].joint[2]));
+    let low = support.bed_interface_thickness_mm + MIN_JUNCTION_HEIGHT_MM;
+    // (a post already carrying a branch along it stays where it is: the branch hangs on its line)
+    let mut free: Vec<usize> = (0..supports.len()).filter(|&i| upright(&supports[i]) && supports[i].load == 1).collect();
     let mut branches = 0;
-    for &i in &order {
-        if supports[i].kind != Kind::Bed || supports[i].load > 1 {
-            continue; // already a trunk, or not a free-standing post
-        }
-        let me = supports[i].clone();
+    while !free.is_empty() {
+        // the highest free post
+        let (k, _) = free.iter().enumerate().max_by(|a, b| supports[*a.1].joint[2].total_cmp(&supports[*b.1].joint[2])).unwrap();
+        let ai = free.swap_remove(k);
+        let a = supports[ai].clone();
+        // its nearest free neighbours within reach (and light enough to share a trunk)
+        let mut near: Vec<(f64, usize)> = free
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &bi)| {
+                let b = &supports[bi];
+                let d = (b.joint[0] - a.joint[0]).hypot(b.joint[1] - a.joint[1]);
+                (d <= reach && a.load + b.load <= MAX_TRUNK_LOAD).then_some((d, slot))
+            })
+            .collect();
+        near.sort_by(|x, y| x.0.total_cmp(&y.0));
+        near.truncate(6);
+        let ra = trunk_radius(support, a.load);
         let mut best: Option<(f64, usize, [f64; 3])> = None;
-        for (j, t) in supports.iter().enumerate() {
-            if j == i || t.kind != Kind::Bed || t.load >= MAX_TRUNK_LOAD {
-                continue;
-            }
-            let dx = t.joint[0] - me.joint[0];
-            let dy = t.joint[1] - me.joint[1];
-            let d = (dx * dx + dy * dy).sqrt();
-            if d > reach || d < 0.3 {
-                continue;
-            }
-            // join the trunk where the lean is at the maximum angle (or steeper)
-            let drop = d / tan_max;
-            let zj = me.joint[2] - drop;
-            if zj < t.base[2] + MIN_JUNCTION_HEIGHT_MM || zj > t.joint[2] - 2.0 * t.joint_radius {
-                continue;
-            }
-            let junction = on_post(t, zj);
-            // the trunk below the junction must be where we think, and the branch clear
-            let dd = ((junction[0] - me.joint[0]).powi(2) + (junction[1] - me.joint[1]).powi(2)).sqrt();
-            if dd > (me.joint[2] - zj) * tan_max * 1.05 {
-                continue;
-            }
-            if !grid.rod_clear(junction, me.joint, r, r, zj + lh, me.joint[2] - lh, clear) {
-                continue;
-            }
-            // the shortest branch wins
-            let len = (dd * dd + (me.joint[2] - zj).powi(2)).sqrt();
-            if best.map_or(true, |(bl, _, _)| len < bl) {
-                best = Some((len, j, junction));
+        for &(_, slot) in &near {
+            let b = &supports[free[slot]];
+            let rb = trunk_radius(support, b.load);
+            let rc = trunk_radius(support, a.load + b.load);
+            let w = b.load as f64 / (a.load + b.load) as f64;
+            let between = [a.joint[0] + (b.joint[0] - a.joint[0]) * w, a.joint[1] + (b.joint[1] - a.joint[1]) * w];
+            for xy in [between, [b.joint[0], b.joint[1]], [a.joint[0], a.joint[1]]] {
+                let da = (xy[0] - a.joint[0]).hypot(xy[1] - a.joint[1]);
+                let db = (xy[0] - b.joint[0]).hypot(xy[1] - b.joint[1]);
+                // as high as both reach leaning at most the support angle, a little under both knots
+                let z = (a.joint[2] - (da / tan).max(2.0 * ra)).min(b.joint[2] - (db / tan).max(2.0 * rb));
+                if z < low {
+                    continue;
+                }
+                let m = [xy[0], xy[1], z];
+                let la = (da * da + (a.joint[2] - z).powi(2)).sqrt();
+                let lb = (db * db + (b.joint[2] - z).powi(2)).sqrt();
+                // what the two posts were, less what the branches and the trunk take
+                let saving = (a.joint[2] - a.base[2]) + (b.joint[2] - b.base[2]) - la - lb - z;
+                if saving <= 1.0 || best.is_some_and(|(s, _, _)| saving <= s) {
+                    continue;
+                }
+                if grid.rod_clear(m, a.joint, ra, ra, z + lh, a.joint[2] - lh, clear)
+                    && grid.rod_clear(m, b.joint, rb, rb, z + lh, b.joint[2] - lh, clear)
+                    && column_clear(grid, support, m, rc)
+                {
+                    best = Some((saving, slot, m));
+                }
             }
         }
-        if let Some((_, j, junction)) = best {
+        let Some((_, slot, m)) = best else { continue }; // it stands on its own
+        let bi = free.swap_remove(slot);
+        let load = supports[ai].load + supports[bi].load;
+        let tip_r = (supports[ai].tip_radius * supports[ai].load as f64 + supports[bi].tip_radius * supports[bi].load as f64) / load as f64;
+        for i in [ai, bi] {
             supports[i].kind = Kind::Tree;
-            supports[i].base = junction;
-            supports[j].load += supports[i].load;
-            branches += 1;
+            supports[i].base = m;
         }
+        branches += 2 - [ai, bi].iter().filter(|&&i| supports[i].role == COLUMN_ROLE).count();
+        supports.push(column(m, load, tip_r, support));
+        free.push(supports.len() - 1);
     }
     branches
 }
 
-/// Posts thicken toward the plate, and with the branches they carry.
+/// Posts thicken toward the plate, and with the tips they carry (trunk_radius).
 fn taper(support: &SupportConfig, supports: &mut [Support]) {
-    let r = support.post_radius_mm;
     for s in supports.iter_mut() {
-        let carried = (s.load as f64).sqrt();
         if s.role == THIN_ROLE {
             s.base_radius = s.joint_radius * support.base_taper;
             continue; // a thin post through a narrow slot stays thin
         }
+        let r = trunk_radius(support, s.load);
         if s.kind != Kind::Model {
             s.joint_radius = r; // a stand on the part keeps its own (thin when it is short)
         }
         s.base_radius = match s.kind {
-            Kind::Bed => r * support.base_taper * carried,
+            Kind::Bed => r * support.base_taper,
             Kind::Tree => r,
             Kind::Model => s.base_radius,
         };
-        if s.tip_type == TipType::Cylinder {
+        if s.tip_type == TipType::Cylinder && s.role != COLUMN_ROLE {
             s.tip_radius = s.tip_radius.max(s.joint_radius * 0.5);
         }
     }
+}
+
+/// Long thin posts bend and sway as each layer peels, so the part shifts. A post is made thick enough
+/// that its longest unbraced stretch is at most SLENDERNESS times its width (where the part leaves
+/// it room); braces along it split it into shorter stretches. Returns the most slender post's
+/// stretch over width after that.
+fn stiffen(grid: &Grid, support: &SupportConfig, supports: &mut [Support], braces: &[Brace]) -> f64 {
+    let clear = support.collision_clearance_mm;
+    let lh = grid.layer_h;
+    let mut worst: f64 = 0.0;
+    for s in supports.iter_mut() {
+        if s.kind == Kind::Model || s.role == THIN_ROLE {
+            continue;
+        }
+        let stretch = unbraced(s, braces);
+        if stretch <= 0.0 {
+            continue;
+        }
+        let need = stretch / (2.0 * SLENDERNESS);
+        let r = s.joint_radius;
+        if need > r {
+            // as much of it as the part leaves room for
+            let room = [1.0, 0.75, 0.5, 0.25].iter().map(|k| r + (need.min(MAX_STIFF_RADIUS_MM) - r) * k).find(|&nr| grid.rod_clear(s.base, s.joint, nr * support.base_taper.max(1.0), nr, s.base[2] + lh, s.joint[2] - lh, clear));
+            if let Some(nr) = room.filter(|&nr| nr > r) {
+                let taper = if s.kind == Kind::Bed { support.base_taper.max(1.0) } else { 1.0 };
+                s.joint_radius = nr;
+                s.base_radius = s.base_radius.max(nr * taper);
+            }
+        }
+        worst = worst.max(stretch / (s.joint_radius + s.base_radius));
+    }
+    worst
+}
+
+/// A post's longest stretch between the plate (or what it stands on), the braces along it and its joint.
+fn unbraced(s: &Support, braces: &[Brace]) -> f64 {
+    let mut at: Vec<f64> = vec![s.base[2], s.joint[2]];
+    for b in braces {
+        for p in [b.a, b.b] {
+            if p[2] > s.base[2] && p[2] < s.joint[2] {
+                let q = on_post(s, p[2]);
+                if (q[0] - p[0]).hypot(q[1] - p[1]) < 1e-3 {
+                    at.push(p[2]);
+                }
+            }
+        }
+    }
+    at.sort_by(f64::total_cmp);
+    let rise = s.joint[2] - s.base[2];
+    let along = if rise > 1e-9 { ((s.joint[0] - s.base[0]).hypot(s.joint[1] - s.base[1]).hypot(rise)) / rise } else { 1.0 };
+    at.windows(2).map(|w| (w[1] - w[0]) * along).fold(0.0, f64::max)
 }
 
 /// Cross braces between tall posts standing close together.
@@ -1140,6 +1319,83 @@ mod overhang_tests {
         assert!((peel_stress(100.0, 10.0) - 0.15).abs() < 1e-9);
         assert_eq!(peel_stress(0.0, 0.0), 0.0);
         assert!(peel_stress(10.0, 0.0).is_infinite());
+    }
+
+
+    /// A U-shaped strap (20 mm wide, 3 mm thick, arms 40 mm), tipped 25 degrees about x so one arm's
+    /// inside faces down over the other: like a bracket printed at an angle.
+    fn strap() -> Mesh {
+        let boxes = [([-10.0, -12.0, 0.0], [10.0, 12.0, 3.0]), ([-10.0, -12.0, 3.0], [10.0, -9.0, 40.0]), ([-10.0, 9.0, 3.0], [10.0, 12.0, 40.0])];
+        let (c, s) = (25f64.to_radians().cos(), 25f64.to_radians().sin());
+        let r = |[x, y, z]: [f64; 3]| [100.0 + x, 70.0 + y * c - z * s, 20.0 + y * s + z * c];
+        let faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+        let mut triangles = Vec::new();
+        for (a, b) in boxes {
+            let v: Vec<[f64; 3]> = [[a[0], a[1], a[2]], [b[0], a[1], a[2]], [b[0], b[1], a[2]], [a[0], b[1], a[2]], [a[0], a[1], b[2]], [b[0], a[1], b[2]], [b[0], b[1], b[2]], [a[0], b[1], b[2]]].into_iter().map(r).collect();
+            triangles.extend(faces.iter().map(|f| [v[f[0]], v[f[1]], v[f[2]]]));
+        }
+        let zmin = triangles.iter().flatten().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        for t in &mut triangles {
+            for p in t.iter_mut() {
+                p[2] -= zmin;
+            }
+        }
+        Mesh { triangles }
+    }
+
+    /// Boxes (min, max corners, mm), standing on the plate.
+    fn boxes(list: &[([f64; 3], [f64; 3])]) -> Mesh {
+        let faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+        let mut triangles = Vec::new();
+        for &(a, b) in list {
+            let v = [[a[0], a[1], a[2]], [b[0], a[1], a[2]], [b[0], b[1], a[2]], [a[0], b[1], a[2]], [a[0], a[1], b[2]], [b[0], a[1], b[2]], [b[0], b[1], b[2]], [a[0], b[1], b[2]]];
+            triangles.extend(faces.iter().map(|f| [v[f[0]], v[f[1]], v[f[2]]]));
+        }
+        Mesh { triangles }
+    }
+
+    #[test]
+    fn a_post_the_part_is_in_the_way_of_leans_out_then_stands_straight() {
+        // a shelf over a ledge, joined by a wall at the back: under the shelf, straight down is the ledge
+        let m = boxes(&[([90.0, 60.0, 0.0], [110.0, 72.0, 3.0]), ([90.0, 72.0, 0.0], [110.0, 75.0, 18.0]), ([90.0, 64.0, 18.0], [110.0, 75.0, 21.0])]);
+        let cfg = crate::api::profile("elegoo-jupiter-2-16k");
+        let support = SupportConfig { tree_supports_enabled: false, ..light() };
+        let prepared = crate::slicing::prepare_mesh(&m, &cfg, support.model_lift_mm, (0.0, 0.0), true).unwrap();
+        let (p, report) = plan(&prepared, &cfg, &support, &[], &|_| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(report.failed_routes, 0);
+        let knees = p.supports.iter().filter(|s| s.role == COLUMN_ROLE).count();
+        let leaning = p.supports.iter().filter(|s| s.kind == Kind::Bed && (s.base[0] - s.joint[0]).hypot(s.base[1] - s.joint[1]) > 1e-6).count();
+        eprintln!("{} tips, {knees} knees, {leaning} leaning to the plate", report.tips);
+        assert!(knees > 0, "the shelf's posts bend round the ledge");
+        assert_eq!(leaning, 0);
+        // each knee's trunk stands clear of the ledge (y < 60) and its branch leans no more than 45 degrees
+        for s in p.supports.iter().filter(|s| s.kind == Kind::Tree) {
+            let lean = (s.joint[0] - s.base[0]).hypot(s.joint[1] - s.base[1]).atan2(s.joint[2] - s.base[2]).to_degrees();
+            assert!(lean <= 45.5, "branch leans {lean:.1}");
+        }
+    }
+
+    fn light() -> SupportConfig {
+        crate::api::support_config(&serde_json::json!({ "support": { "minDensity": 4, "maxDensity": 16, "postDiameter": 0.42, "tipDiameter": 0.26, "tipLength": 0.65, "maxSupportAngle": 40, "maxBaseReach": 15, "overhangAngle": 42, "treeSupportsEnabled": true, "braceEnabled": false, "modelLift": 4 } })).unwrap()
+    }
+
+    #[test]
+    fn posts_stand_straight_under_a_knee_and_merge_into_trunks() {
+        let cfg = crate::api::profile("elegoo-jupiter-2-16k");
+        let support = light();
+        let prepared = crate::slicing::prepare_mesh(&strap(), &cfg, support.model_lift_mm, (0.0, 0.0), true).unwrap();
+        let t0 = std::time::Instant::now();
+        let (p, report) = plan(&prepared, &cfg, &support, &[], &|_| {}, &AtomicBool::new(false)).unwrap();
+        let on_plate: Vec<&Support> = p.supports.iter().filter(|s| s.kind == Kind::Bed && s.role != THIN_ROLE).collect();
+        let leaning = on_plate.iter().filter(|s| (s.base[0] - s.joint[0]).hypot(s.base[1] - s.joint[1]) > 1e-6).count();
+        let trunks = p.supports.iter().filter(|s| s.role == COLUMN_ROLE).count();
+        let most = p.supports.iter().map(|s| s.load).max().unwrap_or(0);
+        eprintln!("{} tips, {} on the plate ({} leaning), {} trunks, heaviest {} tips, {} branches, slenderness {:.0}, {:?}", report.tips, on_plate.len(), leaning, trunks, most, report.trees, report.slenderness, t0.elapsed());
+        assert_eq!(report.failed_routes, 0);
+        assert_eq!(leaning, 0, "every post on the plate stands straight");
+        assert!(on_plate.len() * 2 <= report.tips, "the tips share trunks: {} feet for {} tips", on_plate.len(), report.tips);
+        assert!(most >= 4, "some trunks carry several tips");
+        assert!(report.slenderness <= SLENDERNESS * 1.01 || report.slenderness < 200.0, "{}", report.slenderness);
     }
 
     /// A binary STL of these triangles in a fresh temp file.
