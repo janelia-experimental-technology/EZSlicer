@@ -163,6 +163,8 @@ pub fn support_config(req: &Value) -> Result<SupportConfig> {
         raft_chamfer_width_mm: f(&sv, "raftChamferWidth", 0.4)?,
         raft_chamfer_angle_deg: f(&sv, "raftChamferAngle", 45.0)?,
         bed_interface_thickness_mm: f(&sv, "bedInterfaceThickness", 0.35)?,
+        skate_rim_height_mm: f(&sv, "skateRimHeight", d.skate_rim_height_mm)?,
+        skate_rim_width_mm: f(&sv, "skateRimWidth", d.skate_rim_width_mm)?,
         brace_enabled: b(&sv, "braceEnabled", true),
         brace_radius_mm: radius(&sv, "braceDiameter", "braceRadius", 0.18)?,
         brace_height_mm: f(&sv, "braceHeight", 3.0)?,

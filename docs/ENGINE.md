@@ -21,9 +21,15 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
   resort.
 - **Trees:** nearby posts lean onto a neighbour's trunk instead of each reaching the plate.
 - **Shape:** posts are thicker at the plate (`baseTaper`), with a ball at every bend
-  (`jointSphereScale`).
-- **Base:** the raft or skate is only under the posts that stand on the plate; a skate's edge
-  slopes in. `bedInterface` defaults to `skate`.
+  (`jointSphereScale`, default 1: as wide as the post) and a ball where each tip meets the part,
+  as wide as the tip (`tipSphereRadius` in the preview).
+- **Base:** the raft or skate is only under the posts that stand on the plate. `bedInterface`
+  defaults to `skate`: a thin pad (`bedInterfaceThickness`, default 0.35 mm) inside a thicker rim
+  (`skateRimHeight`, default 1.5 mm; `skateRimWidth` at its top, default 1 mm). The rim's outside
+  slopes in at `raftChamferAngle` from the plate (default 45°) so a scraper gets under it, and it
+  stands outside the posts' feet. `skateRimHeight` at or below the pad's thickness gives a flat pad
+  with a sloped edge. A raft is the flat pad. The preview's `raft` has `tiers` (`z0`, `z1`, `rects`):
+  the whole base as slabs, for drawing the rim and its slope.
 
 The preview answer's supports carry `baseRadius`, `jointRadius` and `jointSphereRadius`. Preview
 with supports off and `"checkIslands": true` returns the parts' mid-air islands in `report`.
