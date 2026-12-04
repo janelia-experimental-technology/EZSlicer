@@ -11,6 +11,7 @@
 //! part's whole shadow.
 
 pub mod base;
+pub mod label;
 pub mod planner;
 
 use crate::config::{BedInterface, PrintConfig, SupportConfig, TipType};

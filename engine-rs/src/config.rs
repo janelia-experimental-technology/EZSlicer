@@ -266,6 +266,12 @@ pub struct SupportConfig {
     pub skate_rim_height_mm: f64,
     /// Skate: the rim's width at its top, mm. Its outside slopes in at raft_chamfer_angle_deg.
     pub skate_rim_width_mm: f64,
+    /// Skate: the parts' names raised on the rim's top (label.rs).
+    pub skate_label_enabled: bool,
+    /// how high the letters stand above the rim, mm
+    pub skate_label_depth_mm: f64,
+    /// the names to print, each with where its part's middle is (x, y mm): filled from the request's models
+    pub skate_labels: Vec<(String, f64, f64)>,
     pub brace_enabled: bool,
     pub brace_radius_mm: f64,
     pub brace_height_mm: f64,
@@ -320,6 +326,9 @@ impl Default for SupportConfig {
             bed_interface_thickness_mm: 0.35,
             skate_rim_height_mm: 1.5,
             skate_rim_width_mm: 1.0,
+            skate_label_enabled: true,
+            skate_label_depth_mm: 0.3,
+            skate_labels: Vec::new(),
             brace_enabled: true,
             brace_radius_mm: 0.18,
             brace_height_mm: 3.0,
@@ -377,6 +386,7 @@ impl SupportConfig {
             ("min_island_area_mm2", self.min_island_area_mm2),
             ("skate_rim_height_mm", self.skate_rim_height_mm),
             ("skate_rim_width_mm", self.skate_rim_width_mm),
+            ("skate_label_depth_mm", self.skate_label_depth_mm),
         ] {
             c(v >= 0.0, &format!("{name} cannot be negative"))?;
         }

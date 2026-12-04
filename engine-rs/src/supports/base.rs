@@ -50,6 +50,10 @@ pub struct BasePlan {
     h: usize,
     /// signed distance from each cell's middle to the outline, mm (inside > 0)
     dist: Vec<f32>,
+    /// the parts' names on the rim's top (label.rs): strokes in mm, their radius, how high they stand
+    label: Vec<Vec<[f64; 2]>>,
+    label_r: f64,
+    label_depth: f64,
 }
 
 impl BasePlan {
@@ -112,7 +116,54 @@ impl BasePlan {
             return None;
         }
         let _ = cfg;
-        Some(BasePlan { kind: support.bed_interface, thickness, rim_height, rim_width, slope, origin: (x0, y0), w, h, dist })
+        let mut plan = BasePlan { kind: support.bed_interface, thickness, rim_height, rim_width, slope, origin: (x0, y0), w, h, dist, label: Vec::new(), label_r: 0.0, label_depth: 0.0 };
+        if rim_height > 0.0 && rim_width > 0.0 && support.skate_label_enabled && !support.skate_labels.is_empty() {
+            plan.add_labels(&support.skate_labels, support.skate_label_depth_mm);
+        }
+        Some(plan)
+    }
+
+    /// The names along the middle of each skate's rim top. Each name goes on the skate under its
+    /// part's middle (else the nearest one); a skate with several parts lists them all.
+    fn add_labels(&mut self, labels: &[(String, f64, f64)], depth: f64) {
+        use super::label;
+        let mid = (self.rim_width * 0.5) as f32;
+        // the outer edges only (counter-clockwise; a hole's edge runs the other way), biggest first
+        let mut loops: Vec<Vec<[f64; 2]>> = label::contours(&self.dist, self.w, self.h, self.origin, CELL_MM, mid).into_iter().filter(|l| label::area(l) > 0.0).collect();
+        loops.sort_by(|a, b| label::area(b).total_cmp(&label::area(a)));
+        if loops.is_empty() {
+            return;
+        }
+        let mut names: Vec<Vec<String>> = vec![Vec::new(); loops.len()];
+        for (name, x, y) in labels {
+            let text = label::clean(name);
+            if text.is_empty() {
+                continue;
+            }
+            let k = if x.is_nan() {
+                0
+            } else {
+                loops.iter().position(|l| label::contains(l, [*x, *y])).unwrap_or_else(|| {
+                    // the nearest skate, by its closest point
+                    let far = |l: &Vec<[f64; 2]>| l.iter().map(|p| (p[0] - x).hypot(p[1] - y)).fold(f64::INFINITY, f64::min);
+                    (0..loops.len()).min_by(|&a, &b| far(&loops[a]).total_cmp(&far(&loops[b]))).unwrap_or(0)
+                })
+            };
+            if !names[k].contains(&text) {
+                names[k].push(text);
+            }
+        }
+        let height = (self.rim_width * 0.8).max(0.5);
+        for (l, n) in loops.iter().zip(&names) {
+            if n.is_empty() {
+                continue;
+            }
+            let Some(path) = label::Path::new(l, 0.05) else { continue };
+            let (strokes, r) = label::lay_out(&n.join(" / "), &path, height, 0.5);
+            self.label.extend(strokes);
+            self.label_r = r;
+        }
+        self.label_depth = if self.label.is_empty() { 0.0 } else { depth.max(0.05) };
     }
 
     /// The top of the base: the rim's top on a skate with a rim, else the pad's.
@@ -150,6 +201,25 @@ impl BasePlan {
     }
 
     pub fn stamp(&self, layer: &mut Layer, cfg: &PrintConfig, z: f64) {
+        // the names, raised on the rim's top
+        let top = self.top();
+        if !self.label.is_empty() && z > top && z <= top + self.label_depth {
+            let step = (self.label_r * 0.5).max(0.01);
+            for line in &self.label {
+                for w in line.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / step).ceil().max(1.0) as usize;
+                    for i in 0..=n {
+                        let t = i as f64 / n as f64;
+                        super::disk_mm(layer, cfg, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, self.label_r);
+                    }
+                }
+                if line.len() == 1 {
+                    super::disk_mm(layer, cfg, line[0][0], line[0][1], self.label_r);
+                }
+            }
+            return;
+        }
         let Some((outer, inner)) = self.band_at(z) else { return };
         let solid = |d: f32| d >= outer && d <= inner;
         let (px, py) = (cfg.pixel_size_x_mm(), cfg.pixel_size_y_mm());
@@ -210,6 +280,10 @@ impl BasePlan {
             "offset": margin, "thickness": self.thickness, "chamfer": round3(self.slope * self.top()),
             "rimHeight": self.rim_height, "rimWidth": self.rim_width, "height": self.top(), "slope": self.slope,
             "rects": rects, "tiers": tiers, "field": self.field_json(),
+            "label": if self.label.is_empty() { Value::Null } else { json!({
+                "strokes": self.label.iter().map(|l| l.iter().map(|p| [round3(p[0]), round3(p[1])]).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                "radius": round3(self.label_r), "z0": round3(self.top()), "z1": round3(self.top() + self.label_depth),
+            }) },
         })
     }
 
@@ -486,6 +560,47 @@ mod tests {
         // 1.35 mm up at 60 degrees: about 1.35 / tan(60) = 0.78 mm further out
         let out = edge(1.45) - edge(0.1);
         assert!(out > 0.6 && out < 0.95, "the lip reaches out {out:.2} mm");
+    }
+
+    #[test]
+    fn the_part_name_stands_on_the_rim_top() {
+        let cfg = PrintConfig::default();
+        let support = SupportConfig {
+            bed_interface: BedInterface::Skate, support_spacing_mm: 3.0, bed_interface_thickness_mm: 0.3, skate_rim_height_mm: 1.5,
+            skate_rim_width_mm: 1.2, skate_labels: vec![("bracket.stl".into(), 24.5, 24.5)], ..Default::default()
+        };
+        let mut s = Vec::new();
+        for i in 0..4 {
+            for j in 0..4 {
+                s.push(post(20.0 + 3.0 * i as f64, 20.0 + 3.0 * j as f64));
+            }
+        }
+        let base = BasePlan::for_supports(&s, &cfg, &support).unwrap();
+        assert!(!base.label.is_empty(), "the name has strokes");
+        let above = layer_at(&base, &cfg, 1.5 + 0.15);
+        assert!(above.count_on() > 0, "the letters stand above the rim");
+        assert_eq!(layer_at(&base, &cfg, 1.5 + 0.35).count_on(), 0, "0.3 mm high");
+        // every letter pixel is over the rim's top
+        let rim_top = layer_at(&base, &cfg, 1.49);
+        let (px, py) = (cfg.pixel_size_x_mm(), cfg.pixel_size_y_mm());
+        let mut off = 0;
+        let mut total = 0;
+        for row in 0..above.height as usize {
+            for &(a, b) in above.row(row) {
+                for x in a..b {
+                    total += 1;
+                    if !on(&rim_top, &cfg, (x as f64 + 0.5) * px, (row as f64 + 0.5) * py) {
+                        off += 1;
+                    }
+                }
+            }
+        }
+        assert!(off as f64 <= total as f64 * 0.02, "{off} of {total} letter pixels hang off the rim");
+        let j = base.json(0.6);
+        assert!(j["label"]["strokes"].as_array().unwrap().len() >= 7, "B R A C K E T");
+        // no names, or turned off: no label
+        let plain = BasePlan::for_supports(&s, &cfg, &SupportConfig { skate_label_enabled: false, ..support.clone() }).unwrap();
+        assert!(plain.json(0.6)["label"].is_null());
     }
 
 }

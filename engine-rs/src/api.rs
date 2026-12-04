@@ -165,6 +165,9 @@ pub fn support_config(req: &Value) -> Result<SupportConfig> {
         bed_interface_thickness_mm: f(&sv, "bedInterfaceThickness", 0.35)?,
         skate_rim_height_mm: f(&sv, "skateRimHeight", d.skate_rim_height_mm)?,
         skate_rim_width_mm: f(&sv, "skateRimWidth", d.skate_rim_width_mm)?,
+        skate_label_enabled: b(&sv, "skateLabel", d.skate_label_enabled),
+        skate_label_depth_mm: f(&sv, "skateLabelDepth", d.skate_label_depth_mm)?,
+        skate_labels: Vec::new(),
         brace_enabled: b(&sv, "braceEnabled", true),
         brace_radius_mm: radius(&sv, "braceDiameter", "braceRadius", 0.18)?,
         brace_height_mm: f(&sv, "braceHeight", 3.0)?,
@@ -201,18 +204,28 @@ pub fn parts(req: &Value) -> Result<Parts> {
     let whole = transform(req.get("transform").unwrap_or(&json!({})))?;
     if let Some(models) = req.get("models").and_then(|m| m.as_array()).filter(|m| !m.is_empty()) {
         let mut mesh = Mesh::default();
+        let mut labels = Vec::new();
         for m in models {
             let path = m.get("inputPath").or_else(|| m.get("path")).and_then(|p| p.as_str()).ok_or_else(|| EngineError::invalid("model entry is missing inputPath"))?;
             let one = load_mesh(&PathBuf::from(path))?;
             let t = transform(m.get("transform").unwrap_or(&json!({})))?;
-            mesh.triangles.extend(t.apply(&one).triangles);
+            let placed = t.apply(&one);
+            // its name, and where its middle is (for the skate's label)
+            let name = m.get("name").and_then(|v| v.as_str()).map(str::to_string)
+                .unwrap_or_else(|| PathBuf::from(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+            if let Ok(b) = placed.bounds() {
+                labels.push((name, (b.min[0] + b.max[0]) * 0.5 + whole.translate[0], (b.min[1] + b.max[1]) * 0.5 + whole.translate[1]));
+            }
+            mesh.triangles.extend(placed.triangles);
         }
         // the parts are where they print: only a whole-plate move applies
         let t = Transform { translate: whole.translate, ..Transform::default() };
-        return Ok(Parts { mesh, preserve: true, transform: t });
+        return Ok(Parts { mesh, preserve: true, transform: t, labels });
     }
     let path = req.get("inputPath").and_then(|p| p.as_str()).ok_or_else(|| EngineError::invalid("give models or inputPath"))?;
-    Ok(Parts { mesh: load_mesh(&PathBuf::from(path))?, preserve: false, transform: whole })
+    let name = PathBuf::from(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // one part, centred by the engine: its label goes on the biggest skate
+    Ok(Parts { mesh: load_mesh(&PathBuf::from(path))?, preserve: false, transform: whole, labels: vec![(name, f64::NAN, f64::NAN)] })
 }
 
 fn manual_points(req: &Value) -> Vec<[f64; 3]> {
@@ -234,10 +247,19 @@ fn manual_points(req: &Value) -> Vec<[f64; 3]> {
 }
 
 /// POST /api/v1/preview: plan the supports for the 3D view.
+/// The support settings with the parts' names for the skate's label.
+fn support_for(req: &Value, parts: &Parts) -> Result<SupportConfig> {
+    let mut support = support_config(req)?;
+    if support.skate_label_enabled {
+        support.skate_labels = parts.labels.clone();
+    }
+    Ok(support)
+}
+
 pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<Value> {
     let cfg = print_config(req)?;
-    let support = support_config(req)?;
     let parts = parts(req)?;
+    let support = support_for(req, &parts)?;
     let mut p = pipeline::prepare(&parts, &cfg, &support, None, &manual_points(req), progress, cancel)?;
     if !support.enabled && b(req, "checkIslands", false) {
         // no supports: say which bits would start in mid-air
@@ -262,8 +284,8 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
 /// POST /api/v1/slice: write the printer file (and the layer images).
 pub fn slice(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<Value> {
     let cfg = print_config(req)?;
-    let support = support_config(req)?;
     let parts = parts(req)?;
+    let support = support_for(req, &parts)?;
     let output = PathBuf::from(req.get("outputPath").and_then(|v| v.as_str()).ok_or_else(|| EngineError::invalid("outputPath is required"))?);
     let format = Format::parse(s(req, "format", "goo"))?;
     let preview_dir = match req.get("previewDir").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
