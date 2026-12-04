@@ -281,6 +281,31 @@ fn support_for(req: &Value, parts: &Parts) -> Result<SupportConfig> {
 pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<Value> {
     let cfg = print_config(req)?;
     let parts = parts(req)?;
+    // Auto: support.candidates, lightest first; each is planned in turn and the first whose tips
+    // carry the biggest layer's peel (peel_stress under TIP_STRESS_LIMIT_MPA) is kept, else the last
+    let candidates: Vec<Value> = req.get("support").and_then(|s| s.get("candidates")).and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    if !candidates.is_empty() && req.get("previewPlan").filter(|v| v.is_object()).is_none() {
+        let mut tried = Vec::new();
+        let mut kept = None;
+        for (i, c) in candidates.iter().enumerate() {
+            let mut one = req.clone();
+            one["support"] = c.clone();
+            progress(format!("auto: trying support profile {} of {}", i + 1, candidates.len()));
+            let support = support_for(&one, &parts)?;
+            let p = pipeline::prepare(&parts, &cfg, &support, None, &manual_points(&one), progress, cancel)?;
+            let stress = p.report.as_ref().map(|r| r.peel_stress_mpa).unwrap_or(0.0);
+            let ok = stress <= crate::supports::planner::TIP_STRESS_LIMIT_MPA;
+            tried.push(json!({ "index": i, "peelStressMpa": if stress.is_finite() { json!((stress * 1000.0).round() / 1000.0) } else { Value::Null }, "tips": p.plan.supports.len(), "holds": ok }));
+            kept = Some((i, p, support));
+            if ok {
+                break;
+            }
+        }
+        let (i, p, support) = kept.expect("a candidate");
+        let mut answer = preview_answer(&cfg, &support, p)?;
+        answer["auto"] = json!({ "picked": i, "tried": tried, "limitMpa": crate::supports::planner::TIP_STRESS_LIMIT_MPA, "pressureMpa": crate::supports::planner::PEEL_PRESSURE_MPA });
+        return Ok(answer);
+    }
     let support = support_for(req, &parts)?;
     // given supports (previewPlan, as for slice): nothing is planned, only the base and the name made
     // again for them (Hangar, after parts were moved or turned with their supports)
@@ -291,6 +316,12 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
         // no supports: say which bits would start in mid-air
         p.report = Some(crate::supports::planner::floating_islands(&p.prepared, &cfg, &support, progress, cancel)?);
     }
+    preview_answer(&cfg, &support, p)
+}
+
+fn preview_answer(cfg: &PrintConfig, support: &SupportConfig, p: pipeline::Prepared) -> Result<Value> {
+    let cfg = cfg.clone();
+    let support = support.clone();
     let bounds = p.prepared.mesh.bounds()?;
     let raft = if support.enabled { p.plan.base.as_ref().map(|b| b.json(support.raft_margin_mm)) } else { None };
     Ok(json!({

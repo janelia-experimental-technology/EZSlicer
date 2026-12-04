@@ -43,6 +43,34 @@ pub struct Report {
     pub trees: usize,
     /// tiny overhangs on held part that no support could reach (they don't float)
     pub unreached_overhangs: usize,
+    /// the biggest layer's area (mm²), the tips' contact with the part (mm²), and the stress a peel
+    /// of that layer puts on the tips (MPa: peel_stress)
+    pub peak_layer_mm2: f64,
+    pub tip_contact_mm2: f64,
+    pub peel_stress_mpa: f64,
+}
+
+/// How hard a layer pulls as it peels off the vat's film, per mm² of layer: typical FEP and nFEP
+/// films separate at about 0.01 to 0.05 MPa; this takes the middle.
+pub const PEEL_PRESSURE_MPA: f64 = 0.03;
+/// What a support's tip carries safely, MPa. Cured resin breaks at 30 to 60 MPa; a tip is printed
+/// green, notched where it meets the part, and pulled once per layer, so this keeps a wide margin.
+pub const TIP_STRESS_LIMIT_MPA: f64 = 3.0;
+/// Layers smaller than this (mm²) peel from their edges and pull less than their area says.
+const SMALL_LAYER_MM2: f64 = 400.0;
+
+/// The stress a peel of the biggest layer puts on the tips holding the part (MPa). The pull grows
+/// with the layer's area (a small one, which peels from its edge, counts as area × √(area / 400));
+/// it reaches the plate through every tip, so the tips' total contact area carries it.
+pub fn peel_stress(peak_layer_mm2: f64, tip_contact_mm2: f64) -> f64 {
+    if peak_layer_mm2 <= 0.0 {
+        return 0.0;
+    }
+    let effective = peak_layer_mm2 * (peak_layer_mm2 / SMALL_LAYER_MM2).sqrt().min(1.0);
+    if tip_contact_mm2 <= 0.0 {
+        return f64::INFINITY;
+    }
+    PEEL_PRESSURE_MPA * effective / tip_contact_mm2
 }
 
 impl Report {
@@ -57,6 +85,10 @@ impl Report {
             "suctionCups": [],
             "treeBranches": self.trees,
             "unreachedOverhangs": self.unreached_overhangs,
+            "peakLayerMm2": r3(self.peak_layer_mm2),
+            "tipContactMm2": r3(self.tip_contact_mm2),
+            "peelStressMpa": if self.peel_stress_mpa.is_finite() { json!(r3(self.peel_stress_mpa)) } else { Value::Null },
+            "peelStressLimitMpa": TIP_STRESS_LIMIT_MPA,
         })
     }
 }
@@ -389,6 +421,10 @@ pub fn plan(
         plan.braces = braces(&grid, support, &supports);
     }
     report.tips = supports.len();
+    // what a peel of the biggest layer asks of the tips (Auto picks a profile by it)
+    report.peak_layer_mm2 = grid.layers.iter().map(|l| l.count_on()).max().unwrap_or(0) as f64 * CELL_MM * CELL_MM;
+    report.tip_contact_mm2 = supports.iter().map(|s| std::f64::consts::PI * s.tip_radius * s.tip_radius).sum();
+    report.peel_stress_mpa = peel_stress(report.peak_layer_mm2, report.tip_contact_mm2);
     plan.supports = supports;
     plan.base = super::base::BasePlan::for_supports(&plan.supports, cfg, support);
     progress(format!("planned {} supports", plan.supports.len()));
@@ -535,7 +571,10 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
                     let by = ((y - grid.y0) / bucket) as usize;
                     tip_buckets[by * bw + bx].push((x, y, z));
                     placed_here += 1;
-                    if placed_here >= support.max_supports_per_island as usize * 4 {
+                    // a runaway stop, not a density: twice what the area's density asks for (a fixed
+                    // 192 held big flat areas to the same count whatever the profile)
+                    let cap = ((area_mm2 / 100.0 * 100.0 / (s * s) * 2.0).ceil() as usize).max(support.max_supports_per_island as usize * 4);
+                    if placed_here >= cap {
                         break;
                     }
                 }
@@ -1085,6 +1124,81 @@ mod overhang_tests {
         let most = p.supports.iter().map(|s| s.density).fold(0.0, f64::max);
         assert!((most - 25.0).abs() < 0.5, "a 4 mm spacing, twice as close: 25 per cm2 (got {most})");
         assert!(p.supports.iter().all(|s| s.density > 0.0));
+    }
+
+    #[test]
+    fn peel_stress_grows_with_the_layer_and_falls_with_more_tip() {
+        // a 400 mm2 layer on 10 mm2 of tips: 0.03 x 400 / 10 = 1.2 MPa
+        assert!((peel_stress(400.0, 10.0) - 1.2).abs() < 1e-9);
+        // twice the tips, half the stress
+        assert!((peel_stress(400.0, 20.0) - 0.6).abs() < 1e-9);
+        // a small layer peels from its edge: 100 mm2 counts as 100 x sqrt(100/400) = 50
+        assert!((peel_stress(100.0, 10.0) - 0.15).abs() < 1e-9);
+        assert_eq!(peel_stress(0.0, 0.0), 0.0);
+        assert!(peel_stress(10.0, 0.0).is_infinite());
+    }
+
+    /// A binary STL of these triangles in a fresh temp file.
+    fn stl_file(name: &str, mesh: &Mesh) -> std::path::PathBuf {
+        let mut b = vec![0u8; 84 + 50 * mesh.triangles.len()];
+        b[80..84].copy_from_slice(&(mesh.triangles.len() as u32).to_le_bytes());
+        for (i, t) in mesh.triangles.iter().enumerate() {
+            for (j, p) in t.iter().enumerate() {
+                for d in 0..3 {
+                    let o = 84 + 50 * i + 12 + 12 * j + 4 * d;
+                    b[o..o + 4].copy_from_slice(&(p[d] as f32).to_le_bytes());
+                }
+            }
+        }
+        let path = std::env::temp_dir().join(format!("ezslicer-test-{}-{name}.stl", std::process::id()));
+        std::fs::write(&path, b).unwrap();
+        path
+    }
+
+    fn sphere(r: f64) -> Mesh {
+        let (n, m) = (64, 32);
+        let p = |i: usize, j: usize| {
+            let (th, ph) = (std::f64::consts::PI * j as f64 / m as f64, std::f64::consts::TAU * i as f64 / n as f64);
+            [100.0 + r * th.sin() * ph.cos(), 70.0 + r * th.sin() * ph.sin(), r - r * th.cos()]
+        };
+        let mut triangles = Vec::new();
+        for i in 0..n {
+            for j in 0..m {
+                triangles.push([p(i, j), p(i + 1, j + 1), p(i, j + 1)]);
+                triangles.push([p(i, j), p(i + 1, j), p(i + 1, j + 1)]);
+            }
+        }
+        Mesh { triangles }
+    }
+
+    #[test]
+    fn auto_keeps_the_lightest_profile_whose_tips_hold_the_peel() {
+        let light = serde_json::json!({ "enabled": true, "minDensity": 4, "maxDensity": 16, "tipDiameter": 0.26, "postDiameter": 0.42, "treeSupportsEnabled": false });
+        let normal = serde_json::json!({ "enabled": true, "minDensity": 6, "maxDensity": 24, "tipDiameter": 0.36, "postDiameter": 0.56, "treeSupportsEnabled": false });
+        let heavy = serde_json::json!({ "enabled": true, "minDensity": 11, "maxDensity": 44, "tipDiameter": 0.5, "postDiameter": 0.78, "treeSupportsEnabled": false });
+        let ask = |mesh: &Mesh, name: &str| {
+            let path = stl_file(name, mesh);
+            let req = serde_json::json!({
+                "printer": { "resolutionX": 15120, "resolutionY": 6230, "sizeX": 302.4, "sizeY": 161.98, "sizeZ": 300, "layerHeight": 0.05 },
+                "models": [{ "inputPath": path.to_string_lossy(), "name": name }],
+                "support": { "candidates": [light, normal, heavy] },
+            });
+            let a = crate::api::preview(&req, &|_| {}, &AtomicBool::new(false)).unwrap();
+            let _ = std::fs::remove_file(path);
+            a
+        };
+        // a small flat part: the lightest holds it, and only it was tried
+        let small = ask(&slab(0.0), "slab");
+        assert_eq!(small["auto"]["picked"], 0, "{}", small["auto"]);
+        assert_eq!(small["auto"]["tried"].as_array().unwrap().len(), 1);
+        // a 40 mm sphere: its 1250 mm2 middle layer hangs from tips on a small curved underside
+        let ball = ask(&sphere(20.0), "sphere");
+        let tried = ball["auto"]["tried"].as_array().unwrap();
+        assert_eq!(ball["auto"]["picked"].as_u64().unwrap() as usize, tried.len() - 1);
+        assert!(tried.len() >= 2, "Light can't hold it: {}", ball["auto"]);
+        assert_eq!(tried[0]["holds"], false);
+        // the answer is the picked profile's plan
+        assert_eq!(ball["supportCount"].as_u64().unwrap(), tried.last().unwrap()["tips"].as_u64().unwrap());
     }
 
 }

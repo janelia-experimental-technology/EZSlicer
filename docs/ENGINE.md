@@ -94,6 +94,14 @@ bridge's messages, including the `type` field.
 | `GET /api/v1/info` | engine id, version, API version, commit, date, Python | `info` |
 | `GET /api/v1/profiles` | built-in machine profiles | `profiles` |
 | `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`); with `previewPlan` (`supports`, `braces`, as for slice) it plans nothing and makes only the base and the name again for those supports (0.6.0+) | `preview` |
+- **Auto supports:** give `support.candidates` (support objects, lightest first) and preview tries
+  them in turn. It keeps the first whose tips hold the biggest layer's peel, else the last, and adds
+  `auto: { picked, tried: [{ index, peelStressMpa, tips, holds }], limitMpa, pressureMpa }`. The
+  metric (`peel_stress`, planner.rs): a peel pulls about 0.03 MPa on the layer's area (a layer
+  under 400 mm², which peels from its edge, counts as area × √(area / 400)). It reaches the plate
+  through every tip, so stress = 0.03 × that area ÷ the tips' contact area (π r² each). A tip
+  holds 3 MPa (cured resin breaks at 30–60 MPa; a green, notched tip pulled every layer gets a wide
+  margin). Every plan's report has `peakLayerMm2`, `tipContactMm2` and `peelStressMpa`.
 | `POST /api/v1/slice` | writes a `.ctb` or `.goo` file; `previewDir` and `previewScale` choose where the layer images go and their size | `slice` |
 | `POST /api/v1/printers/discover` | `{targets, timeout, broadcast}` → `{printers}` | `printer-discover` |
 | `POST /api/v1/printers/status` | `{printer}` → `{status}` | `printer-status` |
