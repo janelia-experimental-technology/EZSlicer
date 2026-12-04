@@ -79,6 +79,10 @@ pub struct Plan {
     pub bed_interface: BedInterface,
     pub joint_sphere_scale: f64,
     pub spherical_contact: Option<(f64, f64)>, // (radius, inset) mm
+    /// the tip's ball: its diameter over the tip's (a thinner tip on fine detail gets a smaller ball
+    /// to match), and how far its centre sits into the part, mm
+    pub tip_ball_ratio: f64,
+    pub tip_ball_depth: f64,
     pub foot_radius: f64,
     pub interface_thickness: f64,
     pub model_lift: f64,
@@ -93,6 +97,8 @@ impl Plan {
             bed_interface: support.bed_interface,
             joint_sphere_scale: support.joint_sphere_scale,
             spherical_contact: support.spherical_contact_enabled.then(|| (support.spherical_contact_diameter_mm / 2.0, support.spherical_contact_inset_mm)),
+            tip_ball_ratio: if support.tip_sphere_diameter_mm > 0.0 && support.tip_radius_mm > 0.0 { support.tip_sphere_diameter_mm / (2.0 * support.tip_radius_mm) } else { 1.0 },
+            tip_ball_depth: support.tip_sphere_depth_mm,
             foot_radius: support.foot_radius_mm,
             interface_thickness: support.bed_interface_thickness_mm,
             model_lift: support.model_lift_mm,
@@ -205,7 +211,8 @@ pub fn stamp(layer: &mut Layer, cfg: &PrintConfig, plan: &Plan, index: usize) {
         stamp_rod(layer, cfg, b.a, b.b, b.radius, b.radius, z);
     }
     for s in &plan.supports {
-        let top = s.tip[2].max(s.joint[2]) + s.joint_radius.max(s.tip_radius * 1.6) * plan.joint_sphere_scale.max(1.0);
+        let (ball_c, ball_r) = tip_ball(s, plan);
+        let top = (s.tip[2].max(s.joint[2]) + s.joint_radius.max(s.tip_radius * 1.6) * plan.joint_sphere_scale.max(1.0)).max(ball_c[2] + ball_r);
         if z < s.base[2] - s.base_radius || z > top {
             continue;
         }
@@ -224,12 +231,8 @@ pub fn stamp(layer: &mut Layer, cfg: &PrintConfig, plan: &Plan, index: usize) {
             // where a branch or a post stands on something: a small ball too
             ball(layer, cfg, s.base, s.base_radius * plan.joint_sphere_scale.max(1.0), z);
         }
-        if s.tip_type == TipType::Sphere {
-            ball(layer, cfg, s.tip, s.tip_radius * 1.6, z);
-        } else {
-            // a ball where the tip meets the part, as wide as the tip there
-            ball(layer, cfg, s.tip, tip_r, z);
-        }
+        // the ball where the tip meets the part (tip_ball: its size and how deep it sits)
+        ball(layer, cfg, ball_c, ball_r, z);
         if let Some((r, inset)) = plan.spherical_contact {
             // a ball half sunk into the part at the tip
             let off = r - inset.min(2.0 * r);
@@ -239,9 +242,28 @@ pub fn stamp(layer: &mut Layer, cfg: &PrintConfig, plan: &Plan, index: usize) {
     }
 }
 
+/// The ball where a tip meets the part: its centre and radius. As wide as the tip there times the
+/// plan's ratio (a sphere tip's own ball is 1.6 times the tip), its centre `tip_ball_depth` into the
+/// part along the surface's normal (the normal points out of the part).
+pub fn tip_ball(s: &Support, plan: &Plan) -> ([f64; 3], f64) {
+    let r = match s.tip_type {
+        TipType::Sphere => s.tip_radius * 1.6,
+        TipType::Cylinder => s.joint_radius,
+        _ => s.tip_radius,
+    } * plan.tip_ball_ratio;
+    let d = plan.tip_ball_depth;
+    ([s.tip[0] - s.normal[0] * d, s.tip[1] - s.normal[1] * d, s.tip[2] - s.normal[2] * d], r)
+}
+
 // ---- JSON (the API's preview answer and the previewPlan Hangar sends back) --------------------
 
+// the plan settings support_json needs (it is handed the support settings, not the plan)
+fn plan_for_json(support: &SupportConfig) -> Plan {
+    Plan::empty(support)
+}
+
 pub fn support_json(s: &Support, cfg: &PrintConfig, support: &SupportConfig) -> Value {
+    let (ball_c, ball_r) = tip_ball(s, &plan_for_json(support));
     let layer = |z: f64| ((z / cfg.layer_height_mm) - 0.5).round().max(0.0) as i64;
     json!({
         "x": s.tip[0], "y": s.tip[1], "z": s.tip[2],
@@ -257,7 +279,9 @@ pub fn support_json(s: &Support, cfg: &PrintConfig, support: &SupportConfig) -> 
         "jointRadius": s.joint_radius,
         "jointSphereRadius": s.joint_radius * support.joint_sphere_scale,
         // the ball where the tip meets the part (a sphere tip's own ball is 1.6 times the tip)
-        "tipSphereRadius": match s.tip_type { TipType::Sphere => s.tip_radius * 1.6, TipType::Cylinder => s.joint_radius, _ => s.tip_radius },
+        // the ball where the tip meets the part: its radius and centre (tip_ball)
+        "tipSphereRadius": ball_r,
+        "tipSphereX": ball_c[0], "tipSphereY": ball_c[1], "tipSphereZ": ball_c[2],
         "tipType": s.tip_type.as_str(),
         "normal": {"x": s.normal[0], "y": s.normal[1], "z": s.normal[2]},
         "sphericalContactEnabled": support.spherical_contact_enabled,
@@ -351,4 +375,36 @@ mod tests {
     fn the_ball_at_the_bend_is_as_wide_as_the_post() {
         assert_eq!(SupportConfig::default().joint_sphere_scale, 1.0);
     }
+    #[test]
+    fn the_tip_ball_has_its_own_size_and_sits_as_deep_as_asked() {
+        let cfg = PrintConfig::default();
+        let at = |diameter: f64, depth: f64| {
+            let support = SupportConfig { bed_interface: BedInterface::Feet, tip_radius_mm: 0.2, tip_sphere_diameter_mm: diameter, tip_sphere_depth_mm: depth, ..Default::default() };
+            let (_, mut plan) = one_post(TipType::Cone);
+            let e = Plan::empty(&support);
+            plan.tip_ball_ratio = e.tip_ball_ratio;
+            plan.tip_ball_depth = e.tip_ball_depth;
+            (tip_ball(&plan.supports[0], &plan), plan)
+        };
+        // as wide as the tip, centre on the surface (the tip at z 6, the normal pointing down)
+        let ((c, r), _) = at(0.0, 0.0);
+        assert!((r - 0.2).abs() < 1e-9 && (c[2] - 6.0).abs() < 1e-9);
+        // its own diameter
+        let ((_, r), _) = at(0.6, 0.0);
+        assert!((r - 0.3).abs() < 1e-9);
+        // positive: into the part (up, as the part is above a tip); negative: out of it
+        let ((c, _), plan) = at(0.6, 0.15);
+        assert!((c[2] - 6.15).abs() < 1e-9, "{c:?}");
+        let ((c2, _), _) = at(0.6, -0.1);
+        assert!((c2[2] - 5.9).abs() < 1e-9);
+        // and it is stamped there: above the tip by depth + radius
+        assert!(on_at(&cfg, &plan, 6.4) > 0, "the ball reaches 6.45");
+        assert_eq!(on_at(&cfg, &plan, 6.5), 0);
+        // a thinner tip (fine detail) gets a ball smaller in step
+        let (_, plan) = at(0.6, 0.0);
+        let mut thin = plan.supports[0].clone();
+        thin.tip_radius = 0.1;
+        assert!((tip_ball(&thin, &plan).1 - 0.15).abs() < 1e-9);
+    }
+
 }

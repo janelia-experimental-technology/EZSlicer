@@ -156,6 +156,8 @@ pub fn support_config(req: &Value) -> Result<SupportConfig> {
         spherical_contact_diameter_mm: contact_d,
         spherical_contact_inset_mm: inset,
         tip_length_mm: f(&sv, "tipLength", 0.8)?,
+        tip_sphere_diameter_mm: f(&sv, "tipSphereDiameter", d.tip_sphere_diameter_mm)?,
+        tip_sphere_depth_mm: f(&sv, "tipSphereDepth", d.tip_sphere_depth_mm)?,
         foot_radius_mm: radius(&sv, "footDiameter", "footRadius", 0.8)?,
         // a skate unless the request says otherwise (every print with supports gets one)
         bed_interface: BedInterface::parse(s(&sv, "bedInterface", "skate"))?,
