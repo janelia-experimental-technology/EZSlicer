@@ -2,21 +2,37 @@
 //!
 //! The pad is the area within `bridge` mm of a post's foot, closed up (dilated, then eroded back
 //! by the same amount less the margin), so posts close together share one solid pad and the gaps
-//! between groups stay open.
+//! between groups stay open. Its shape is kept as a signed distance to its outline (positive
+//! inside), on a 0.1 mm grid, read between grid points by interpolation, so its edge is smooth.
 //!
-//! A raft is that pad, flat. A skate is a thin pad (bed_interface_thickness_mm) with a thicker rim
-//! around its edge (skate_rim_height_mm high, skate_rim_width_mm wide at the top). The rim's outside
-//! slopes in at raft_chamfer_angle_deg from the plate, from the plate up to the rim's top, so a
-//! scraper slides under it; its inside is straight up. The rim sits outside the posts' feet (the
-//! skate's pad reaches that much further), so the posts stand on the thin pad inside it.
+//! A raft is that pad, flat, `bed_interface_thickness_mm` thick.
+//!
+//! A skate is a thin pad (`bed_interface_thickness_mm`) with a thicker rim round its edge
+//! (`skate_rim_height_mm` high). Seen from the side it is a tray that gets wider going up: its
+//! outside leans OUT at `raft_chamfer_angle_deg` from the plate, so the top of the rim is a lip
+//! that overhangs the plate, and a scraper pushed under the lip pries it off. The outline is the
+//! lip (the widest part, at the top); on the plate it stands `rim height / tan(angle)` further in.
+//! The rim is `skate_rim_width_mm` wide at its top, and its inside slopes down at 45° to the pad,
+//! so nothing inside overhangs. The rim stands outside the posts' feet.
+//!
+//!   lip  ______            ______  lip
+//!        \     \__________/     /
+//!         \____________________/       <- on the plate
+//!
 
 use super::{Kind, Support};
 use crate::config::{BedInterface, PrintConfig, SupportConfig};
 use crate::layer::Layer;
 use serde_json::{json, Value};
 
-/// Pad grid cell, mm. Fine enough that the edge steps are hard to see.
+/// Pad grid cell, mm.
 const CELL_MM: f64 = 0.1;
+/// The 3D view's grid: at least this fine, mm, and at most this many points.
+const VIEW_CELL_MM: f64 = 0.2;
+const VIEW_MAX_POINTS: usize = 1_500_000;
+/// The view's distances: 16-bit, in these steps from -FIELD_BIAS mm.
+const FIELD_STEP_MM: f64 = 0.005;
+const FIELD_BIAS_MM: f64 = 2.0;
 
 #[derive(Clone, Debug)]
 pub struct BasePlan {
@@ -25,15 +41,15 @@ pub struct BasePlan {
     pub thickness: f64,
     /// a skate's rim: its height from the plate, mm (0: no rim)
     pub rim_height: f64,
-    /// the rim's width at its top, mm
+    /// the rim's width at its top, from the lip in, mm
     rim_width: f64,
-    /// how far the outside edge moves in per mm up (0: straight up, a raft)
+    /// how far the lip reaches out per mm up (0: straight up, a raft)
     slope: f64,
     origin: (f64, f64),
     w: usize,
     h: usize,
-    /// distance from each cell to the pad's edge, mm (0 = outside)
-    inside: Vec<f32>,
+    /// signed distance from each cell's middle to the outline, mm (inside > 0)
+    dist: Vec<f32>,
 }
 
 impl BasePlan {
@@ -48,13 +64,12 @@ impl BasePlan {
         }
         let skate = support.bed_interface == BedInterface::Skate;
         let thickness = support.bed_interface_thickness_mm;
-        // the skate's outside slopes in at the chamfer angle (from the plate)
         let slope = if skate { 1.0 / support.raft_chamfer_angle_deg.to_radians().tan() } else { 0.0 };
         let rim_height = if skate && support.skate_rim_height_mm > thickness { support.skate_rim_height_mm } else { 0.0 };
         let rim_width = if rim_height > 0.0 { support.skate_rim_width_mm.max(0.0) } else { 0.0 };
-        // a skate's pad reaches past the feet by the margin and then the rim (its slope and its top),
-        // so the rim stands outside the posts
-        let rim_run = if skate { rim_height.max(thickness) * slope + rim_width } else { 0.0 };
+        // a skate's outline (its lip) reaches past the feet by the margin and the rim (its top width
+        // and its inside slope), so the posts stand on the thin pad inside the rim
+        let rim_run = if rim_height > 0.0 { rim_width + (rim_height - thickness) } else { 0.0 };
         let margin = support.raft_margin_mm.max(0.0) + rim_run;
         // posts closer than this share a pad (a little over the spacing, so a regular grid joins)
         let bridge = (support.support_spacing_mm * 0.75).clamp(1.5, 6.0);
@@ -85,26 +100,19 @@ impl BasePlan {
         }
         // dilated: within bridge + margin of a foot
         let grown: Vec<bool> = near.iter().map(|&d| d <= (bridge + margin) as f32).collect();
-        // 2. closing: erode the grown area back by `bridge`, so what's left is each foot plus the
-        //    margin, joined wherever feet were close enough for their grown areas to merge
+        // 2. closing: the grown area eroded back by `bridge`. Its distance to the grown area's edge,
+        //    less `bridge`, is a signed distance to what's left: each foot plus the margin, joined
+        //    wherever feet were close enough for their grown areas to merge. (Half a cell is added
+        //    because the transform counts to the nearest outside cell's middle, not its edge.)
         let to_edge = distance_to_outside(&grown, w, h);
         let keep = bridge as f32;
-        let inside: Vec<f32> = to_edge.iter().map(|&d| if d > keep { d - keep } else { 0.0 }).collect();
-        if inside.iter().all(|&d| d <= 0.0) {
+        let half = (CELL_MM * 0.5) as f32;
+        let dist: Vec<f32> = to_edge.iter().map(|&d| if d > 0.0 { d - half - keep } else { -keep }).collect();
+        if dist.iter().all(|&d| d <= 0.0) {
             return None;
         }
         let _ = cfg;
-        Some(BasePlan {
-            kind: support.bed_interface,
-            thickness,
-            rim_height,
-            rim_width,
-            slope,
-            origin: (x0, y0),
-            w,
-            h,
-            inside,
-        })
+        Some(BasePlan { kind: support.bed_interface, thickness, rim_height, rim_width, slope, origin: (x0, y0), w, h, dist })
     }
 
     /// The top of the base: the rim's top on a skate with a rim, else the pad's.
@@ -112,56 +120,121 @@ impl BasePlan {
         self.thickness.max(self.rim_height)
     }
 
-    /// What is solid at height z, as distances in from the pad's edge: more than the first, and at
-    /// most the second (None: nothing at this height). The outside slopes in going up; above the
-    /// pad only the rim is left, whose inside is straight up.
+    /// The signed distance (mm) at a point, read between the grid's points.
+    fn dist_at(&self, x: f64, y: f64) -> f32 {
+        let gx = (x - self.origin.0) / CELL_MM - 0.5;
+        let gy = (y - self.origin.1) / CELL_MM - 0.5;
+        if gx < 0.0 || gy < 0.0 || gx >= (self.w - 1) as f64 || gy >= (self.h - 1) as f64 {
+            return -1.0;
+        }
+        let (ix, iy) = (gx.floor() as usize, gy.floor() as usize);
+        let (fx, fy) = ((gx - ix as f64) as f32, (gy - iy as f64) as f32);
+        let i = iy * self.w + ix;
+        let (a, b, c, d) = (self.dist[i], self.dist[i + 1], self.dist[i + self.w], self.dist[i + self.w + 1]);
+        let top = a + (b - a) * fx;
+        let bottom = c + (d - c) * fx;
+        top + (bottom - top) * fy
+    }
+
+    /// What is solid at height z, as distances in from the outline: at least the first, and at
+    /// most the second (None: nothing at this height). The lip reaches out going up; above the
+    /// pad only the rim is left, whose inside slopes down at 45° toward the middle.
     fn band_at(&self, z: f64) -> Option<(f32, f32)> {
-        if z > self.top() || z < 0.0 {
+        let top = self.top();
+        if z > top || z < 0.0 {
             return None;
         }
-        let outer = (self.slope * z) as f32;
-        let inner = if z > self.thickness { (self.slope * self.rim_height + self.rim_width) as f32 } else { f32::INFINITY };
-        (inner > outer).then_some((outer, inner))
+        let outer = (self.slope * (top - z)) as f32;
+        let inner = if self.rim_height > 0.0 && z > self.thickness { (self.rim_width + (top - z)) as f32 } else { f32::INFINITY };
+        (inner > outer).then_some((outer.max(1e-4), inner))
     }
 
     pub fn stamp(&self, layer: &mut Layer, cfg: &PrintConfig, z: f64) {
         let Some((outer, inner)) = self.band_at(z) else { return };
-        let solid = |d: f32| d > outer && d <= inner;
+        let solid = |d: f32| d >= outer && d <= inner;
         let (px, py) = (cfg.pixel_size_x_mm(), cfg.pixel_size_y_mm());
-        let row_y0 = ((self.origin.1 / py) - 0.5).floor().max(0.0) as i64;
-        let row_y1 = (((self.origin.1 + self.h as f64 * CELL_MM) / py - 0.5).ceil() as i64).min(layer.height as i64 - 1);
-        let mut last_cell_row = usize::MAX;
-        let mut spans: Vec<(f64, f64)> = Vec::new();
+        let (bx0, by0) = self.origin;
+        let (bx1, by1) = (bx0 + self.w as f64 * CELL_MM, by0 + self.h as f64 * CELL_MM);
+        let row_y0 = ((by0 / py) - 0.5).floor().max(0.0) as i64;
+        let row_y1 = (((by1 / py) - 0.5).ceil() as i64).min(layer.height as i64 - 1);
+        let col_x0 = ((bx0 / px) - 0.5).floor().max(0.0) as i64;
+        let col_x1 = (((bx1 / px) - 0.5).ceil() as i64).min(layer.width as i64 - 1);
+        // every pixel's middle, read from the field: the edge is as smooth as the pixels allow
         for row in row_y0..=row_y1 {
             let ymm = (row as f64 + 0.5) * py;
-            let cy = ((ymm - self.origin.1) / CELL_MM).floor();
-            if cy < 0.0 || cy as usize >= self.h {
-                continue;
-            }
-            let cy = cy as usize;
-            if cy != last_cell_row {
-                last_cell_row = cy;
-                spans.clear();
-                let line = &self.inside[cy * self.w..(cy + 1) * self.w];
-                let mut x = 0;
-                while x < self.w {
-                    if solid(line[x]) {
-                        let s = x;
-                        while x < self.w && solid(line[x]) {
-                            x += 1;
-                        }
-                        spans.push((self.origin.0 + s as f64 * CELL_MM, self.origin.0 + x as f64 * CELL_MM));
-                    } else {
-                        x += 1;
+            let mut start: Option<i64> = None;
+            for col in col_x0..=col_x1 + 1 {
+                let on = col <= col_x1 && solid(self.dist_at((col as f64 + 0.5) * px, ymm));
+                match (on, start) {
+                    (true, None) => start = Some(col),
+                    (false, Some(s)) => {
+                        layer.set_span(row, s, col - 1);
+                        start = None;
                     }
+                    _ => {}
                 }
             }
-            for &(a, b) in &spans {
-                let x0 = (a / px - 0.5).ceil() as i64;
-                let x1 = (b / px - 0.5).floor() as i64;
-                layer.set_span(row, x0, x1);
+        }
+    }
+
+    /// For the 3D view. `field` is the signed distance on a grid (`x0`, `y0`: the first point,
+    /// `cell` apart, `w` by `h`, as little-endian u16 in base64: mm = value * step - bias), from which
+    /// the view builds the base's smooth surface with `thickness`, `rimHeight`, `rimWidth` and
+    /// `slope` (how far the lip reaches out per mm up). `rects`/`tiers`: the same as strips and
+    /// slabs, for viewers that can't read the field.
+    pub fn json(&self, margin: f64) -> Value {
+        let rects = self.strips(|d| d > 0.0);
+        let (mut bx0, mut by0, mut bx1, mut by1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for r in &rects {
+            bx0 = bx0.min(r[0]);
+            by0 = by0.min(r[1]);
+            bx1 = bx1.max(r[2]);
+            by1 = by1.max(r[3]);
+        }
+        let mut cuts = vec![0.0, self.thickness];
+        if self.rim_height > self.thickness {
+            for k in 1..=4 {
+                cuts.push(self.thickness + (self.rim_height - self.thickness) * k as f64 / 4.0);
             }
         }
+        let mut tiers = Vec::new();
+        for w in cuts.windows(2) {
+            let Some((outer, inner)) = self.band_at((w[0] + w[1]) * 0.5) else { continue };
+            let strips = self.strips(|d| d >= outer && d <= inner);
+            if !strips.is_empty() {
+                tiers.push(json!({ "z0": round3(w[0]), "z1": round3(w[1]), "rects": strips }));
+            }
+        }
+        json!({
+            "type": self.kind.as_str(), "x0": bx0, "y0": by0, "x1": bx1, "y1": by1,
+            "offset": margin, "thickness": self.thickness, "chamfer": round3(self.slope * self.top()),
+            "rimHeight": self.rim_height, "rimWidth": self.rim_width, "height": self.top(), "slope": self.slope,
+            "rects": rects, "tiers": tiers, "field": self.field_json(),
+        })
+    }
+
+    /// The signed distance for the view, on a coarser grid (the edge stays smooth: the view
+    /// interpolates too).
+    fn field_json(&self) -> Value {
+        let (ext_x, ext_y) = (self.w as f64 * CELL_MM, self.h as f64 * CELL_MM);
+        let mut cell = VIEW_CELL_MM;
+        while ((ext_x / cell) as usize + 1) * ((ext_y / cell) as usize + 1) > VIEW_MAX_POINTS {
+            cell *= 1.25;
+        }
+        let (fw, fh) = ((ext_x / cell) as usize + 1, (ext_y / cell) as usize + 1);
+        let (fx0, fy0) = (self.origin.0 + CELL_MM * 0.5, self.origin.1 + CELL_MM * 0.5);
+        let mut bytes = Vec::with_capacity(fw * fh * 2);
+        for j in 0..fh {
+            for i in 0..fw {
+                let d = self.dist_at(fx0 + i as f64 * cell, fy0 + j as f64 * cell) as f64;
+                let q = ((d + FIELD_BIAS_MM) / FIELD_STEP_MM).round().clamp(0.0, 65535.0) as u16;
+                bytes.extend_from_slice(&q.to_le_bytes());
+            }
+        }
+        json!({
+            "x0": round3(fx0), "y0": round3(fy0), "cell": round3(cell), "w": fw, "h": fh,
+            "step": FIELD_STEP_MM, "bias": FIELD_BIAS_MM, "data": crate::printers::util::base64(&bytes),
+        })
     }
 
     /// The cells where `solid` holds, as row strips (0.5 mm rows), in mm: [x0, y0, x1, y1].
@@ -169,7 +242,7 @@ impl BasePlan {
         let step = 5; // cells per strip row
         let mut rects = Vec::new();
         for cy in (0..self.h).step_by(step) {
-            let line = &self.inside[cy * self.w..(cy + 1) * self.w];
+            let line = &self.dist[cy * self.w..(cy + 1) * self.w];
             let mut x = 0;
             while x < self.w {
                 if solid(line[x]) {
@@ -191,48 +264,9 @@ impl BasePlan {
         rects
     }
 
-    /// For the 3D view: the pad as row strips (`rects`, `thickness` high) and its outline box, and
-    /// the whole base as slabs (`tiers`: z0, z1 and their strips), the skate's rim and slope included.
-    pub fn json(&self, margin: f64) -> Value {
-        let rects = self.strips(|d| d > 0.0);
-        let (mut bx0, mut by0, mut bx1, mut by1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for r in &rects {
-            bx0 = bx0.min(r[0]);
-            by0 = by0.min(r[1]);
-            bx1 = bx1.max(r[2]);
-            by1 = by1.max(r[3]);
-        }
-        // the slabs: the pad in two (its slope shows as a step), then the rim in a few
-        let mut cuts = vec![0.0, self.thickness * 0.5, self.thickness];
-        if self.rim_height > self.thickness {
-            let n = 4;
-            for k in 1..=n {
-                cuts.push(self.thickness + (self.rim_height - self.thickness) * k as f64 / n as f64);
-            }
-        }
-        if self.slope <= 0.0 {
-            cuts = vec![0.0, self.thickness];
-        }
-        let mut tiers = Vec::new();
-        for w in cuts.windows(2) {
-            let (z0, z1) = (w[0], w[1]);
-            let Some((outer, inner)) = self.band_at((z0 + z1) * 0.5) else { continue };
-            let strips = self.strips(|d| d > outer && d <= inner);
-            if !strips.is_empty() {
-                tiers.push(json!({ "z0": round3(z0), "z1": round3(z1), "rects": strips }));
-            }
-        }
-        json!({
-            "type": self.kind.as_str(), "x0": bx0, "y0": by0, "x1": bx1, "y1": by1,
-            "offset": margin, "thickness": self.thickness, "chamfer": round3(self.slope * self.top()),
-            "rimHeight": self.rim_height, "rimWidth": self.rim_width, "height": self.top(),
-            "rects": rects, "tiers": tiers,
-        })
-    }
-
-    /// Cells of pad (tests).
+    /// Area of the outline, mm² (tests).
     pub fn area_mm2(&self) -> f64 {
-        self.inside.iter().filter(|&&d| d > 0.0).count() as f64 * CELL_MM * CELL_MM
+        self.dist.iter().filter(|&&d| d > 0.0).count() as f64 * CELL_MM * CELL_MM
     }
 }
 
@@ -342,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn skate_edge_slopes_in() {
+    fn skate_without_a_rim_still_has_a_lip() {
         let cfg = PrintConfig::default();
         let support = SupportConfig { bed_interface: BedInterface::Skate, skate_rim_height_mm: 0.0, bed_interface_thickness_mm: 0.4, ..Default::default() };
         let base = BasePlan::for_supports(&[post(20.0, 20.0)], &cfg, &support).unwrap();
@@ -352,7 +386,8 @@ mod tests {
             l.normalize();
             l.count_on()
         };
-        assert!(area_at(0.35) < area_at(0.025));
+        // wider at the top than on the plate
+        assert!(area_at(0.35) > area_at(0.025));
         assert_eq!(area_at(0.5), 0);
     }
 
@@ -370,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn skate_is_a_thin_pad_with_a_thick_sloped_rim() {
+    fn skate_is_a_tray_whose_lip_overhangs_the_plate() {
         let cfg = PrintConfig::default();
         let support = SupportConfig {
             bed_interface: BedInterface::Skate, support_spacing_mm: 3.0, bed_interface_thickness_mm: 0.3,
@@ -385,27 +420,48 @@ mod tests {
         }
         let base = BasePlan::for_supports(&s, &cfg, &support).unwrap();
         assert!((base.top() - 1.5).abs() < 1e-9);
-        // the pad: under the middle of the posts at the bottom, gone above its thickness
         let low = layer_at(&base, &cfg, 0.1);
         let mid = layer_at(&base, &cfg, 0.9);
+        let top = layer_at(&base, &cfg, 1.45);
         assert!(on(&low, &cfg, 24.5, 24.5), "the pad is under the posts");
         assert!(!on(&mid, &cfg, 24.5, 24.5), "the middle is only the thin pad");
-        // the rim: outside the feet (foot edge at 29.5; the rim from about 30.1 out to 32.6)
-        assert!(on(&mid, &cfg, 31.0, 24.5), "the rim stands above the pad");
-        assert!(!on(&mid, &cfg, 29.0, 24.5), "the rim is outside the posts' feet");
-        // the outside slopes in: the bottom reaches further out than the rim's top
-        let top = layer_at(&base, &cfg, 1.45);
-        let edge = |l: &Layer| (0..400).map(|k| 29.0 + k as f64 * 0.02).filter(|&x| on(l, &cfg, x, 24.5)).fold(0.0, f64::max);
-        let (e_low, e_top) = (edge(&low), edge(&top));
-        assert!(e_low - e_top > 1.0 && e_low - e_top < 1.8, "outside edge moves in {:.2} mm over the rim (45 deg)", e_low - e_top);
-        assert!(top.count_on() > 0 && top.count_on() < mid.count_on());
+        // the rim is outside the posts' feet (foot edge at 29.5)
+        assert!(!on(&mid, &cfg, 29.6, 24.5), "the rim is outside the posts' feet");
+        // the lip: the outside edge reaches OUT going up (45 deg: about 1.4 mm between z 0.1 and 1.45)
+        let edge = |l: &Layer| (0..500).map(|k| 29.0 + k as f64 * 0.02).filter(|&x| on(l, &cfg, x, 24.5)).fold(0.0, f64::max);
+        let (e_low, e_mid, e_top) = (edge(&low), edge(&mid), edge(&top));
+        assert!(e_mid > e_low && e_top > e_mid, "the edge moves out going up: {e_low:.2} {e_mid:.2} {e_top:.2}");
+        assert!(e_top - e_low > 1.1 && e_top - e_low < 1.7, "lip reaches out {:.2} mm (45 deg)", e_top - e_low);
+        // the rim's top is about 1 mm wide, and wider lower down (its inside slopes toward the middle)
+        let width = |l: &Layer| (0..500).map(|k| 29.0 + k as f64 * 0.02).filter(|&x| on(l, &cfg, x, 24.5)).count() as f64 * 0.02;
+        assert!((width(&top) - 1.0).abs() < 0.25, "rim top {:.2} mm wide", width(&top));
         assert_eq!(layer_at(&base, &cfg, 1.6).count_on(), 0);
-        // the 3D view's slabs reach the rim's top
+        // the view gets the field
         let j = base.json(0.6);
-        let tiers = j["tiers"].as_array().unwrap();
-        assert!(tiers.len() >= 4);
-        assert!((tiers.last().unwrap()["z1"].as_f64().unwrap() - 1.5).abs() < 1e-6);
-        assert_eq!(j["rimHeight"].as_f64().unwrap(), 1.5);
+        let f = &j["field"];
+        assert!(f["w"].as_u64().unwrap() > 10 && f["data"].as_str().unwrap().len() > 100);
+        assert!(j["slope"].as_f64().unwrap() > 0.99 && j["slope"].as_f64().unwrap() < 1.01);
+    }
+
+    #[test]
+    fn the_edge_is_smooth_not_stepped() {
+        // one post: a round pad. Its edge on the first layer should follow a circle to within a pixel.
+        let cfg = PrintConfig::default();
+        let support = SupportConfig { bed_interface: BedInterface::Raft, bed_interface_thickness_mm: 0.4, raft_margin_mm: 2.0, ..Default::default() };
+        let base = BasePlan::for_supports(&[post(20.0, 20.0)], &cfg, &support).unwrap();
+        let l = layer_at(&base, &cfg, 0.025);
+        let (px, py) = (cfg.pixel_size_x_mm(), cfg.pixel_size_y_mm());
+        let mut radii = Vec::new();
+        for row in 0..l.height as usize {
+            for &(a, b) in l.row(row) {
+                let y = (row as f64 + 0.5) * py - 20.0;
+                for x in [a as f64 * px - 20.0, b as f64 * px - 20.0] {
+                    radii.push((x * x + y * y).sqrt());
+                }
+            }
+        }
+        let (lo, hi) = radii.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), &r| (lo.min(r), hi.max(r)));
+        assert!(hi - lo < 2.5 * px.max(py), "edge radius varies {lo:.3}..{hi:.3} mm");
     }
 
     #[test]
