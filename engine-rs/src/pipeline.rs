@@ -36,6 +36,8 @@ pub struct Parts {
     pub preserve: bool,
     /// whole-plate move (translate only, when preserve)
     pub transform: Transform,
+    /// each part's name and where its middle is (x, y mm; NaN: not known)
+    pub labels: Vec<(String, f64, f64)>,
 }
 
 pub struct Prepared {

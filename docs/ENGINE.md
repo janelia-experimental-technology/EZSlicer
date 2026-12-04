@@ -34,6 +34,16 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
   The preview's `raft` has `field` (the signed distance on a grid, u16 base64: see base.rs) and
   `slope`, `rimHeight`, `rimWidth`, `thickness`, from which a viewer builds the smooth shape;
   `tiers` (`z0`, `z1`, `rects`) and `rects` are the same as stepped slabs, for older viewers.
+- **Name on the skate:** each part's name (the model's `name`, else its file name) is raised
+  `skateLabelDepth` (default 0.3 mm) on the top of the skate's rim under it, along the rim's middle
+  line, centred on its straightest stretch toward the front, upright when read from outside. Letters
+  are a stroke font, most of the rim's width tall; several parts on one skate are listed with
+  ` / `. `skateLabel: false` turns it off. The preview's `raft.label` has `strokes` (polylines, mm),
+  `radius`, `z0` and `z1`.
+- **Tips:** each tip stands perpendicular to the surface it holds (up to 80° from straight down).
+  Where the surface turns within twice the tip's width, a thinner tip (60%) along the normal;
+  rougher than that, a thin tip along the area's average normal. Each support's `tipRadius` says
+  which.
 
 The preview answer's supports carry `baseRadius`, `jointRadius` and `jointSphereRadius`. Preview
 with supports off and `"checkIslands": true` returns the parts' mid-air islands in `report`.
@@ -78,7 +88,7 @@ bridge's messages, including the `type` field.
 | --- | --- | --- |
 | `GET /api/v1/info` | engine id, version, API version, commit, date, Python | `info` |
 | `GET /api/v1/profiles` | built-in machine profiles | `profiles` |
-| `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`) | `preview` |
+| `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`); with `previewPlan` (`supports`, `braces`, as for slice) it plans nothing and makes only the base and the name again for those supports (0.6.0+) | `preview` |
 | `POST /api/v1/slice` | writes a `.ctb` or `.goo` file; `previewDir` and `previewScale` choose where the layer images go and their size | `slice` |
 | `POST /api/v1/printers/discover` | `{targets, timeout, broadcast}` → `{printers}` | `printer-discover` |
 | `POST /api/v1/printers/status` | `{printer}` → `{status}` | `printer-status` |
