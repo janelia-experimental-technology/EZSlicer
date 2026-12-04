@@ -94,6 +94,13 @@ bridge's messages, including the `type` field.
 | `GET /api/v1/info` | engine id, version, API version, commit, date, Python | `info` |
 | `GET /api/v1/profiles` | built-in machine profiles | `profiles` |
 | `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`); with `previewPlan` (`supports`, `braces`, as for slice) it plans nothing and makes only the base and the name again for those supports (0.6.0+) | `preview` |
+- **Supports per part:** a model can carry its own `support` (a support object), `{ enabled: false }`
+  (no supports: it stands on the plate) or `{ candidates: [...] }` (Auto, judged on that part's own
+  biggest layer and tips). When any model has one, each part is planned on its own with its choice
+  (a model without one takes the plate's `support`), the supports are put together, and one base is
+  made under all of them from the plate's `support`, kept 1 mm out from under parts on the plate.
+  Preview adds `parts: [{ index, choice: none|profile|auto, picked, tried, tips, peelStressMpa, holds }]`.
+  Slice takes the same `models` (and `previewPlan`), so each part stands at its own height.
 - **Hollowing** (`hollow`, preview and slice): `{ enabled, wallThickness (2 mm), infill: "gyroid" | "none",
   infillCell (8 mm), infillWall (0.8 mm), drainHoles (true), drainDiameter (3 mm) }`. The part keeps a
   shell `wallThickness` thick all round, top and bottom too: a cell is emptied when it's further than

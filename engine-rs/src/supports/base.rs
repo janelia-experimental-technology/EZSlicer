@@ -59,6 +59,12 @@ pub struct BasePlan {
 impl BasePlan {
     /// The pad for these supports, or None (feet, no base, or nothing on the plate).
     pub fn for_supports(supports: &[Support], cfg: &PrintConfig, support: &SupportConfig) -> Option<BasePlan> {
+        Self::for_supports_avoiding(supports, cfg, support, &[])
+    }
+
+    /// The same, kept out of `keep_out` (rectangles [x0, y0, x1, y1] mm): the footprints of parts that
+    /// stand straight on the plate, with no supports, next to parts that have them.
+    pub fn for_supports_avoiding(supports: &[Support], cfg: &PrintConfig, support: &SupportConfig, keep_out: &[[f64; 4]]) -> Option<BasePlan> {
         if !support.bed_interface.is_base() {
             return None;
         }
@@ -112,6 +118,15 @@ impl BasePlan {
         let keep = bridge as f32;
         let half = (CELL_MM * 0.5) as f32;
         let dist: Vec<f32> = to_edge.iter().map(|&d| if d > 0.0 { d - half - keep } else { -keep }).collect();
+        let mut dist = dist;
+        if !keep_out.is_empty() {
+            for (k, d) in dist.iter_mut().enumerate() {
+                let (cx, cy) = (x0 + ((k % w) as f64 + 0.5) * CELL_MM, y0 + ((k / w) as f64 + 0.5) * CELL_MM);
+                if keep_out.iter().any(|r| cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]) {
+                    *d = d.min(-1.0);
+                }
+            }
+        }
         if dist.iter().all(|&d| d <= 0.0) {
             return None;
         }

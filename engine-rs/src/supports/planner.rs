@@ -1205,4 +1205,48 @@ mod overhang_tests {
         assert_eq!(ball["supportCount"].as_u64().unwrap(), tried.last().unwrap()["tips"].as_u64().unwrap());
     }
 
+    fn block(x0: f64, y0: f64, size: f64) -> Mesh {
+        let (x1, y1, z1) = (x0 + size, y0 + size, size);
+        let v = [[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+        let f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+        Mesh { triangles: f.iter().map(|t| [v[t[0]], v[t[1]], v[t[2]]]).collect() }
+    }
+
+    #[test]
+    fn each_part_gets_its_own_supports_and_none_stays_on_the_plate() {
+        let light = serde_json::json!({ "enabled": true, "minDensity": 4, "maxDensity": 16, "tipDiameter": 0.26, "postDiameter": 0.42, "treeSupportsEnabled": false });
+        let normal = serde_json::json!({ "enabled": true, "minDensity": 6, "maxDensity": 24, "tipDiameter": 0.36, "postDiameter": 0.56, "treeSupportsEnabled": false });
+        let heavy = serde_json::json!({ "enabled": true, "minDensity": 11, "maxDensity": 44, "tipDiameter": 0.5, "postDiameter": 0.78, "treeSupportsEnabled": false });
+        let auto = serde_json::json!({ "candidates": [light, normal, heavy] });
+        let big = stl_file("big", &sphere(20.0));
+        let small = stl_file("small", &block(150.0, 65.0, 6.0));
+        let bare = stl_file("bare", &block(40.0, 65.0, 8.0));
+        let req = serde_json::json!({
+            "printer": { "resolutionX": 15120, "resolutionY": 6230, "sizeX": 302.4, "sizeY": 161.98, "sizeZ": 300, "layerHeight": 0.05 },
+            "support": normal,
+            "models": [
+                { "inputPath": big.to_string_lossy(), "name": "big", "support": auto },
+                { "inputPath": small.to_string_lossy(), "name": "small", "support": auto },
+                { "inputPath": bare.to_string_lossy(), "name": "bare", "support": { "enabled": false } },
+            ],
+        });
+        let a = crate::api::preview(&req, &|_| {}, &AtomicBool::new(false)).unwrap();
+        for f in [&big, &small, &bare] {
+            let _ = std::fs::remove_file(f);
+        }
+        let parts = a["parts"].as_array().unwrap();
+        assert_eq!(parts[0]["picked"], 2, "the 40 mm sphere needs Heavy: {}", parts[0]);
+        assert_eq!(parts[1]["picked"], 0, "the 6 mm cube keeps Light: {}", parts[1]);
+        assert_eq!(parts[2]["choice"], "none");
+        // supports only under the first two; none anywhere near the bare block (x 40..48)
+        let sup = a["supports"].as_array().unwrap();
+        assert!(sup.iter().all(|s| s["x"].as_f64().unwrap() > 60.0), "no supports under the part on None");
+        assert!(sup.iter().any(|s| s["x"].as_f64().unwrap() > 148.0), "the small cube has its own");
+        // the bare block sits on the plate (bounds start at z 0); the others are lifted
+        assert_eq!(a["bounds"]["minZ"].as_f64().unwrap(), 0.0);
+        // the base stays out from under it
+        let raft = &a["raft"];
+        assert!(raft["x0"].as_f64().unwrap() > 49.0, "base starts past the bare block: {}", raft["x0"]);
+    }
+
 }
