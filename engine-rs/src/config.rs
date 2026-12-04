@@ -262,6 +262,10 @@ pub struct SupportConfig {
     pub raft_chamfer_width_mm: f64,
     pub raft_chamfer_angle_deg: f64,
     pub bed_interface_thickness_mm: f64,
+    /// Skate: how high its rim stands from the plate, mm (the pad inside stays bed_interface_thickness_mm).
+    pub skate_rim_height_mm: f64,
+    /// Skate: the rim's width at its top, mm. Its outside slopes in at raft_chamfer_angle_deg.
+    pub skate_rim_width_mm: f64,
     pub brace_enabled: bool,
     pub brace_radius_mm: f64,
     pub brace_height_mm: f64,
@@ -314,6 +318,8 @@ impl Default for SupportConfig {
             raft_chamfer_width_mm: 0.4,
             raft_chamfer_angle_deg: 45.0,
             bed_interface_thickness_mm: 0.35,
+            skate_rim_height_mm: 1.5,
+            skate_rim_width_mm: 1.0,
             brace_enabled: true,
             brace_radius_mm: 0.18,
             brace_height_mm: 3.0,
@@ -330,7 +336,8 @@ impl Default for SupportConfig {
             max_supports_per_island: 48,
             analysis_max_pixels: 250_000,
             base_taper: 1.6,
-            joint_sphere_scale: 1.25,
+            // the ball at each bend is as wide as the post there
+            joint_sphere_scale: 1.0,
         }
     }
 }
@@ -346,6 +353,7 @@ impl SupportConfig {
         c(self.tree_stress_factor > 0.0, "tree_stress_factor must be positive")?;
         c(self.raft_chamfer_angle_deg > 0.0 && self.raft_chamfer_angle_deg < 90.0, "raft_chamfer_angle_deg must be between 0 and 90 degrees")?;
         c(self.bed_interface_thickness_mm > 0.0, "bed_interface_thickness_mm must be positive")?;
+        c(self.skate_rim_height_mm <= 10.0, "skateRimHeight must be at most 10 mm")?;
         c(self.base_taper >= 1.0 && self.base_taper <= 4.0, "baseTaper must be between 1 and 4")?;
         c(self.joint_sphere_scale >= 0.0 && self.joint_sphere_scale <= 3.0, "jointSphereScale must be between 0 and 3")?;
         for (name, v) in [
@@ -367,6 +375,8 @@ impl SupportConfig {
             ("raft_chamfer_width_mm", self.raft_chamfer_width_mm),
             ("collision_clearance_mm", self.collision_clearance_mm),
             ("min_island_area_mm2", self.min_island_area_mm2),
+            ("skate_rim_height_mm", self.skate_rim_height_mm),
+            ("skate_rim_width_mm", self.skate_rim_width_mm),
         ] {
             c(v >= 0.0, &format!("{name} cannot be negative"))?;
         }

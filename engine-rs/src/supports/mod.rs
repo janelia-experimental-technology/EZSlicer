@@ -204,7 +204,7 @@ pub fn stamp(layer: &mut Layer, cfg: &PrintConfig, plan: &Plan, index: usize) {
         stamp_rod(layer, cfg, b.a, b.b, b.radius, b.radius, z);
     }
     for s in &plan.supports {
-        let top = s.tip[2].max(s.joint[2]) + s.joint_radius * plan.joint_sphere_scale;
+        let top = s.tip[2].max(s.joint[2]) + s.joint_radius.max(s.tip_radius * 1.6) * plan.joint_sphere_scale.max(1.0);
         if z < s.base[2] - s.base_radius || z > top {
             continue;
         }
@@ -225,6 +225,9 @@ pub fn stamp(layer: &mut Layer, cfg: &PrintConfig, plan: &Plan, index: usize) {
         }
         if s.tip_type == TipType::Sphere {
             ball(layer, cfg, s.tip, s.tip_radius * 1.6, z);
+        } else {
+            // a ball where the tip meets the part, as wide as the tip there
+            ball(layer, cfg, s.tip, tip_r, z);
         }
         if let Some((r, inset)) = plan.spherical_contact {
             // a ball half sunk into the part at the tip
@@ -252,6 +255,8 @@ pub fn support_json(s: &Support, cfg: &PrintConfig, support: &SupportConfig) -> 
         "baseRadius": s.base_radius,
         "jointRadius": s.joint_radius,
         "jointSphereRadius": s.joint_radius * support.joint_sphere_scale,
+        // the ball where the tip meets the part (a sphere tip's own ball is 1.6 times the tip)
+        "tipSphereRadius": match s.tip_type { TipType::Sphere => s.tip_radius * 1.6, TipType::Cylinder => s.joint_radius, _ => s.tip_radius },
         "tipType": s.tip_type.as_str(),
         "normal": {"x": s.normal[0], "y": s.normal[1], "z": s.normal[2]},
         "sphericalContactEnabled": support.spherical_contact_enabled,
@@ -307,4 +312,42 @@ pub fn plan_from_preview(payload: &Value, cfg: &PrintConfig, support: &SupportCo
     }
     plan.base = base::BasePlan::for_supports(&plan.supports, cfg, support);
     plan
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one_post(tip_type: TipType) -> (PrintConfig, Plan) {
+        let cfg = PrintConfig::default();
+        let support = SupportConfig { bed_interface: BedInterface::Feet, ..Default::default() };
+        let mut plan = Plan::empty(&support);
+        plan.supports.push(Support {
+            tip: [20.0, 20.0, 6.0], joint: [20.0, 20.0, 5.2], base: [20.0, 20.0, 0.0],
+            tip_radius: 0.2, joint_radius: 0.3, base_radius: 0.45, kind: Kind::Bed, role: "test", load: 1, tip_type, normal: [0.0, 0.0, -1.0],
+        });
+        (cfg, plan)
+    }
+
+    fn on_at(cfg: &PrintConfig, plan: &Plan, z: f64) -> u64 {
+        let index = (z / cfg.layer_height_mm - 0.5).round() as usize;
+        let mut l = Layer::new(cfg.resolution_x, cfg.resolution_y);
+        stamp(&mut l, cfg, plan, index);
+        l.normalize();
+        l.count_on()
+    }
+
+    #[test]
+    fn a_ball_where_the_tip_meets_the_part() {
+        let (cfg, plan) = one_post(TipType::Cone);
+        // just above the tip's point only the ball is left, as wide as the tip
+        let above = on_at(&cfg, &plan, 6.1);
+        assert!(above > 0, "the tip's ball reaches above the contact point");
+        assert_eq!(on_at(&cfg, &plan, 6.3), 0, "and no further than the tip's radius");
+    }
+
+    #[test]
+    fn the_ball_at_the_bend_is_as_wide_as_the_post() {
+        assert_eq!(SupportConfig::default().joint_sphere_scale, 1.0);
+    }
 }
