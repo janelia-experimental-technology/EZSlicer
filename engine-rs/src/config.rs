@@ -316,7 +316,7 @@ impl Default for SupportConfig {
             bed_interface: BedInterface::Skate,
             raft_margin_mm: 0.6,
             raft_chamfer_width_mm: 0.4,
-            raft_chamfer_angle_deg: 45.0,
+            raft_chamfer_angle_deg: 60.0,
             bed_interface_thickness_mm: 0.35,
             skate_rim_height_mm: 1.5,
             skate_rim_width_mm: 1.0,
