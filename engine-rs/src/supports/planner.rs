@@ -48,6 +48,8 @@ pub struct Report {
     pub peak_layer_mm2: f64,
     pub tip_contact_mm2: f64,
     pub peel_stress_mpa: f64,
+    /// every layer's area, mm² (from the plate up: how hard each one pulls as it peels)
+    pub layer_areas_mm2: Vec<f64>,
 }
 
 /// How hard a layer pulls as it peels off the vat's film, per mm² of layer: typical FEP and nFEP
@@ -89,6 +91,7 @@ impl Report {
             "tipContactMm2": r3(self.tip_contact_mm2),
             "peelStressMpa": if self.peel_stress_mpa.is_finite() { json!(r3(self.peel_stress_mpa)) } else { Value::Null },
             "peelStressLimitMpa": TIP_STRESS_LIMIT_MPA,
+            "layerAreasMm2": self.layer_areas_mm2.iter().map(|a| (a * 10.0).round() / 10.0).collect::<Vec<_>>(),
         })
     }
 }
@@ -422,7 +425,8 @@ pub fn plan(
     }
     report.tips = supports.len();
     // what a peel of the biggest layer asks of the tips (Auto picks a profile by it)
-    report.peak_layer_mm2 = grid.layers.iter().map(|l| l.count_on()).max().unwrap_or(0) as f64 * CELL_MM * CELL_MM;
+    report.layer_areas_mm2 = grid.layers.iter().map(|l| l.count_on() as f64 * CELL_MM * CELL_MM).collect();
+    report.peak_layer_mm2 = report.layer_areas_mm2.iter().copied().fold(0.0, f64::max);
     report.tip_contact_mm2 = supports.iter().map(|s| std::f64::consts::PI * s.tip_radius * s.tip_radius).sum();
     report.peel_stress_mpa = peel_stress(report.peak_layer_mm2, report.tip_contact_mm2);
     plan.supports = supports;
