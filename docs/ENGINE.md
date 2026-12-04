@@ -26,7 +26,7 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
 - **Base:** the raft or skate is only under the posts that stand on the plate. `bedInterface`
   defaults to `skate`: a tray that gets wider going up. A thin pad (`bedInterfaceThickness`, default
   0.35 mm) sits inside a thicker rim (`skateRimHeight`, default 1.5 mm; `skateRimWidth` at its top,
-  default 1 mm). The rim's outside leans out at `raftChamferAngle` from the plate (default 45°), so
+  default 1 mm). The rim's outside leans out at `raftChamferAngle` from the plate (default 60°), so
   its top is a lip overhanging the plate and a scraper pushed under it pries the skate off. The
   rim's inside slopes down at 45° to the pad, and the rim stands outside the posts' feet.
   `skateRimHeight` at or below the pad's thickness gives a flat pad with the leaning edge. A raft

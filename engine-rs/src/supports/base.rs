@@ -473,4 +473,19 @@ mod tests {
         assert_eq!(layer_at(&base, &cfg, 0.5).count_on(), 0);
         assert_eq!(base.json(0.6)["tiers"].as_array().unwrap().len(), 1);
     }
+    #[test]
+    fn the_default_lip_leans_out_at_60_degrees() {
+        assert_eq!(SupportConfig::default().raft_chamfer_angle_deg, 60.0);
+        let cfg = PrintConfig::default();
+        let support = SupportConfig { bed_interface: BedInterface::Skate, bed_interface_thickness_mm: 0.3, skate_rim_height_mm: 1.5, ..Default::default() };
+        let base = BasePlan::for_supports(&[post(20.0, 20.0)], &cfg, &support).unwrap();
+        let edge = |z: f64| {
+            let l = layer_at(&base, &cfg, z);
+            (0..600).map(|k| 20.0 + k as f64 * 0.02).filter(|&x| on(&l, &cfg, x, 20.0)).fold(0.0, f64::max)
+        };
+        // 1.35 mm up at 60 degrees: about 1.35 / tan(60) = 0.78 mm further out
+        let out = edge(1.45) - edge(0.1);
+        assert!(out > 0.6 && out < 0.95, "the lip reaches out {out:.2} mm");
+    }
+
 }
