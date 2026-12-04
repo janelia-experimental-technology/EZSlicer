@@ -24,12 +24,16 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
   (`jointSphereScale`, default 1: as wide as the post) and a ball where each tip meets the part,
   as wide as the tip (`tipSphereRadius` in the preview).
 - **Base:** the raft or skate is only under the posts that stand on the plate. `bedInterface`
-  defaults to `skate`: a thin pad (`bedInterfaceThickness`, default 0.35 mm) inside a thicker rim
-  (`skateRimHeight`, default 1.5 mm; `skateRimWidth` at its top, default 1 mm). The rim's outside
-  slopes in at `raftChamferAngle` from the plate (default 45°) so a scraper gets under it, and it
-  stands outside the posts' feet. `skateRimHeight` at or below the pad's thickness gives a flat pad
-  with a sloped edge. A raft is the flat pad. The preview's `raft` has `tiers` (`z0`, `z1`, `rects`):
-  the whole base as slabs, for drawing the rim and its slope.
+  defaults to `skate`: a tray that gets wider going up. A thin pad (`bedInterfaceThickness`, default
+  0.35 mm) sits inside a thicker rim (`skateRimHeight`, default 1.5 mm; `skateRimWidth` at its top,
+  default 1 mm). The rim's outside leans out at `raftChamferAngle` from the plate (default 45°), so
+  its top is a lip overhanging the plate and a scraper pushed under it pries the skate off. The
+  rim's inside slopes down at 45° to the pad, and the rim stands outside the posts' feet.
+  `skateRimHeight` at or below the pad's thickness gives a flat pad with the leaning edge. A raft
+  is the flat pad. Edges are smooth: each pixel is read from a signed distance field.
+  The preview's `raft` has `field` (the signed distance on a grid, u16 base64: see base.rs) and
+  `slope`, `rimHeight`, `rimWidth`, `thickness`, from which a viewer builds the smooth shape;
+  `tiers` (`z0`, `z1`, `rects`) and `rects` are the same as stepped slabs, for older viewers.
 
 The preview answer's supports carry `baseRadius`, `jointRadius` and `jointSphereRadius`. Preview
 with supports off and `"checkIslands": true` returns the parts' mid-air islands in `report`.
