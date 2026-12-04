@@ -260,7 +260,11 @@ pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicB
     let cfg = print_config(req)?;
     let parts = parts(req)?;
     let support = support_for(req, &parts)?;
-    let mut p = pipeline::prepare(&parts, &cfg, &support, None, &manual_points(req), progress, cancel)?;
+    // given supports (previewPlan, as for slice): nothing is planned, only the base and the name made
+    // again for them (Hangar, after parts were moved or turned with their supports)
+    let given = req.get("previewPlan").filter(|v| v.is_object()).map(|v| plan_from_preview(v, &cfg, &support));
+    let given = given.filter(|g| g.has_geometry());
+    let mut p = pipeline::prepare(&parts, &cfg, &support, given, &manual_points(req), progress, cancel)?;
     if !support.enabled && b(req, "checkIslands", false) {
         // no supports: say which bits would start in mid-air
         p.report = Some(crate::supports::planner::floating_islands(&p.prepared, &cfg, &support, progress, cancel)?);

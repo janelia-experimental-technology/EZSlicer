@@ -88,7 +88,7 @@ bridge's messages, including the `type` field.
 | --- | --- | --- |
 | `GET /api/v1/info` | engine id, version, API version, commit, date, Python | `info` |
 | `GET /api/v1/profiles` | built-in machine profiles | `profiles` |
-| `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`) | `preview` |
+| `POST /api/v1/preview` | plans supports for the viewport (streams `support` and `progress`); with `previewPlan` (`supports`, `braces`, as for slice) it plans nothing and makes only the base and the name again for those supports (0.6.0+) | `preview` |
 | `POST /api/v1/slice` | writes a `.ctb` or `.goo` file; `previewDir` and `previewScale` choose where the layer images go and their size | `slice` |
 | `POST /api/v1/printers/discover` | `{targets, timeout, broadcast}` → `{printers}` | `printer-discover` |
 | `POST /api/v1/printers/status` | `{printer}` → `{status}` | `printer-status` |
