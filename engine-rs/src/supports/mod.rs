@@ -61,6 +61,8 @@ pub struct Support {
     pub tip_type: TipType,
     /// the part's surface normal at the tip (unit, pointing out of the part)
     pub normal: [f64; 3],
+    /// supports per cm² peel density aimed for where this tip went (0: not known)
+    pub density: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -283,6 +285,8 @@ pub fn support_json(s: &Support, cfg: &PrintConfig, support: &SupportConfig) -> 
         "tipSphereRadius": ball_r,
         "tipSphereX": ball_c[0], "tipSphereY": ball_c[1], "tipSphereZ": ball_c[2],
         "tipType": s.tip_type.as_str(),
+        // peel density's aim where this tip went, supports per cm² (big flat areas: more)
+        "density": (s.density * 100.0).round() / 100.0,
         "normal": {"x": s.normal[0], "y": s.normal[1], "z": s.normal[2]},
         "sphericalContactEnabled": support.spherical_contact_enabled,
         "sphericalContactDiameter": support.spherical_contact_diameter_mm,
@@ -327,6 +331,7 @@ pub fn plan_from_preview(payload: &Value, cfg: &PrintConfig, support: &SupportCo
             load: e.get("load").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
             tip_type: e.get("tipType").and_then(|v| v.as_str()).and_then(|s| TipType::parse(s).ok()).unwrap_or(support.tip_type),
             normal: [num(&n, "x").unwrap_or(0.0), num(&n, "y").unwrap_or(0.0), num(&n, "z").unwrap_or(-1.0)],
+            density: num(e, "density").unwrap_or(0.0),
         });
     }
     for e in payload.get("braces").and_then(|v| v.as_array()).into_iter().flatten() {
@@ -349,7 +354,7 @@ mod tests {
         let mut plan = Plan::empty(&support);
         plan.supports.push(Support {
             tip: [20.0, 20.0, 6.0], joint: [20.0, 20.0, 5.2], base: [20.0, 20.0, 0.0],
-            tip_radius: 0.2, joint_radius: 0.3, base_radius: 0.45, kind: Kind::Bed, role: "test", load: 1, tip_type, normal: [0.0, 0.0, -1.0],
+            tip_radius: 0.2, joint_radius: 0.3, base_radius: 0.45, kind: Kind::Bed, role: "test", load: 1, tip_type, normal: [0.0, 0.0, -1.0], density: 0.0,
         });
         (cfg, plan)
     }

@@ -142,18 +142,7 @@ impl Path {
     /// don't crowd on a bend), toward the front (low y) when stretches are about as straight.
     pub fn centre_for(&self, len: f64) -> f64 {
         let n = self.pts.len();
-        let dir = |i: usize| {
-            let (a, b) = (self.pts[i % n], self.pts[(i + 1) % n]);
-            (b[1] - a[1]).atan2(b[0] - a[0])
-        };
-        // the turn at each point, smoothed over about 0.3 mm (the contour has small grid wiggles)
-        let k = ((0.3 / self.step).round() as usize).max(1);
-        let turn: Vec<f64> = (0..n).map(|i| {
-            let mut d = dir(i + k) - dir(i + n - k);
-            while d > std::f64::consts::PI { d -= std::f64::consts::TAU; }
-            while d < -std::f64::consts::PI { d += std::f64::consts::TAU; }
-            d.abs() / (2 * k) as f64
-        }).collect();
+        let turn = self.turns();
         let half = ((len * 0.5 / self.step).ceil() as usize).min(n / 2);
         let (ylo, yhi) = self.pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
         let mut best = (f64::INFINITY, 0usize);
@@ -168,10 +157,53 @@ impl Path {
         }
         best.1 as f64 * self.step
     }
+
+    /// How much the path turns at each point (radians per point), smoothed over about 0.3 mm (the
+    /// contour has small grid wiggles).
+    fn turns(&self) -> Vec<f64> {
+        let n = self.pts.len();
+        let dir = |i: usize| {
+            let (a, b) = (self.pts[i % n], self.pts[(i + 1) % n]);
+            (b[1] - a[1]).atan2(b[0] - a[0])
+        };
+        let k = ((0.3 / self.step).round() as usize).max(1);
+        (0..n).map(|i| {
+            let mut d = dir(i + k) - dir(i + n - k);
+            while d > std::f64::consts::PI { d -= std::f64::consts::TAU; }
+            while d < -std::f64::consts::PI { d += std::f64::consts::TAU; }
+            d.abs() / (2 * k) as f64
+        }).collect()
+    }
+
+    /// The straightest place to centre `len` mm of text with its centre between `from` and `to` (mm along).
+    fn straightest_between(&self, len: f64, from: f64, to: f64, turn: &[f64]) -> f64 {
+        let n = self.pts.len();
+        let half = ((len * 0.5 / self.step).ceil() as usize).min(n / 2);
+        let bend = |c: usize| (0..=2 * half).map(|j| turn[(c + n - half + j) % n]).sum::<f64>();
+        let (a, b) = ((from / self.step).round() as i64, (to / self.step).round() as i64);
+        let step = ((0.25 / self.step) as i64).max(1);
+        let mut best = (f64::INFINITY, a);
+        let mut c = a;
+        while c <= b {
+            let i = c.rem_euclid(n as i64) as usize;
+            let v = bend(i);
+            if v < best.0 {
+                best = (v, c);
+            }
+            c += step;
+        }
+        best.1 as f64 * self.step
+    }
 }
 
 /// The text's strokes along the path: polylines in mm, and the stroke's radius. The text is
 /// `height` tall (shrunk to fit the path, down to `min_height`; then cut short).
+///
+/// It goes round more than once, so it can be read from all round the part: as many copies as leave
+/// a gap about as long as the name between each (perimeter / (2 x the name's length), at least one).
+/// The rim is shared out equally between them, starting from the first copy's place (its straightest
+/// stretch, toward the front); each copy moves within its share to the straightest spot. Any side
+/// that's long enough to hold the name gets one.
 pub fn lay_out(text: &str, path: &Path, height: f64, min_height: f64) -> (Vec<Vec<[f64; 2]>>, f64) {
     let chars: Vec<char> = text.chars().collect();
     if chars.is_empty() {
@@ -188,10 +220,32 @@ pub fn lay_out(text: &str, path: &Path, height: f64, min_height: f64) -> (Vec<Ve
         }
     }
     let u = h / 6.0;
-    let start = path.centre_for(len_at(h, n)) - len_at(h, n) / 2.0;
+    let len = len_at(h, n);
     let span = (h * 0.6).max(path.step * 2.0);
+    let perimeter = path.length();
+    let copies = ((perimeter / (2.0 * len)).floor() as usize).max(1);
+    let share = perimeter / copies as f64;
+    let first = path.centre_for(len);
+    let turn = path.turns();
     let mut strokes = Vec::new();
-    for (k, &c) in chars[..n].iter().enumerate() {
+    for copy in 0..copies {
+        let centre = if copy == 0 {
+            first
+        } else {
+            // within its share, keeping clear of the next and last copies
+            let mid = first + copy as f64 * share;
+            let slack = ((share - len) * 0.5).max(0.0);
+            path.straightest_between(len, mid - slack * 0.8, mid + slack * 0.8, &turn)
+        };
+        strokes.extend(letters(&chars[..n], path, centre - len / 2.0, u, span));
+    }
+    (strokes, STROKE_UNITS * u * 0.5)
+}
+
+/// One copy's strokes, starting `start` mm along the path.
+fn letters(chars: &[char], path: &Path, start: f64, u: f64, span: f64) -> Vec<Vec<[f64; 2]>> {
+    let mut strokes = Vec::new();
+    for (k, &c) in chars.iter().enumerate() {
         for stroke in glyph(c) {
             let mut line = Vec::new();
             for w in stroke.windows(2).flat_map(|w| {
@@ -208,7 +262,7 @@ pub fn lay_out(text: &str, path: &Path, height: f64, min_height: f64) -> (Vec<Ve
             strokes.push(line);
         }
     }
-    (strokes, STROKE_UNITS * u * 0.5)
+    strokes
 }
 
 fn place(path: &Path, start: f64, k: usize, u: f64, span: f64, (gx, gy): (f32, f32)) -> [f64; 2] {
@@ -365,4 +419,36 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn the_name_goes_round_as_often_as_fits_with_a_name_s_gap_between() {
+        // a circle of radius 10: perimeter 62.8 mm; "AB" 0.8 mm tall is 1.2 mm long -> 26 copies
+        let (w, h, cell) = (300, 300, 0.1);
+        let field: Vec<f32> = (0..w * h).map(|k| {
+            let (i, j) = ((k % w) as f64, (k / w) as f64);
+            (11.0 - ((i + 0.5) * cell - 15.0).hypot((j + 0.5) * cell - 15.0)) as f32
+        }).collect();
+        let l = &contours(&field, w, h, (0.0, 0.0), cell, 1.0)[0];
+        let path = Path::new(l, 0.05).unwrap();
+        let one = letters(&['A', 'B'], &path, 0.0, 0.8 / 6.0, 0.5).len();
+        let (strokes, _) = lay_out("AB", &path, 0.8, 0.5);
+        let copies = strokes.len() / one;
+        let expect = (path.length() / (2.0 * 1.2)).floor() as usize;
+        assert_eq!(copies, expect, "{copies} copies round a {:.1} mm rim", path.length());
+        // a long name (13.9 mm) on the same rim: twice; on a rim too short for two: once
+        let long: Vec<char> = "A VERY LONG PART NAME".chars().collect();
+        let each = letters(&long, &path, 0.0, 0.8 / 6.0, 0.5).len();
+        assert_eq!(lay_out("A VERY LONG PART NAME", &path, 0.8, 0.5).0.len(), 2 * each);
+        let small = &contours(&field, w, h, (0.0, 0.0), cell, 7.0)[0]; // radius 4: 25 mm round
+        let small = Path::new(small, 0.05).unwrap();
+        assert_eq!(lay_out("A VERY LONG PART NAME", &small, 0.8, 0.5).0.len(), letters(&long, &small, 0.0, 0.8 / 6.0, 0.5).len());
+        // copies don't overlap: every copy's first stroke starts at its own place round the circle
+        let (strokes, _) = lay_out("AB", &path, 0.8, 0.5);
+        let starts: Vec<f64> = strokes.chunks(one).map(|c| (c[0][0][1] - 15.0).atan2(c[0][0][0] - 15.0)).collect();
+        let mut sorted = starts.clone();
+        sorted.sort_by(f64::total_cmp);
+        for w in sorted.windows(2) {
+            assert!((w[1] - w[0]) * 10.0 > 1.2, "copies at least a name apart");
+        }
+    }
+
 }
