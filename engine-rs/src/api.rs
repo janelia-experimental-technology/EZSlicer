@@ -227,6 +227,7 @@ pub fn parts(req: &Value) -> Result<Parts> {
     if let Some(models) = req.get("models").and_then(|m| m.as_array()).filter(|m| !m.is_empty()) {
         let mut mesh = Mesh::default();
         let mut labels = Vec::new();
+        let mut pieces = Vec::new();
         for m in models {
             let path = m.get("inputPath").or_else(|| m.get("path")).and_then(|p| p.as_str()).ok_or_else(|| EngineError::invalid("model entry is missing inputPath"))?;
             let one = load_mesh(&PathBuf::from(path))?;
@@ -235,19 +236,24 @@ pub fn parts(req: &Value) -> Result<Parts> {
             // its name, and where its middle is (for the skate's label)
             let name = m.get("name").and_then(|v| v.as_str()).map(str::to_string)
                 .unwrap_or_else(|| PathBuf::from(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-            if let Ok(b) = placed.bounds() {
-                labels.push((name, (b.min[0] + b.max[0]) * 0.5 + whole.translate[0], (b.min[1] + b.max[1]) * 0.5 + whole.translate[1]));
+            match placed.bounds() {
+                Ok(b) => labels.push((name, (b.min[0] + b.max[0]) * 0.5 + whole.translate[0], (b.min[1] + b.max[1]) * 0.5 + whole.translate[1])),
+                Err(_) => labels.push((name, f64::NAN, f64::NAN)),
             }
+            let start = mesh.triangles.len();
             mesh.triangles.extend(placed.triangles);
+            pieces.push(crate::pipeline::Piece { start, end: mesh.triangles.len(), support: m.get("support").filter(|v| v.is_object()).cloned() });
         }
         // the parts are where they print: only a whole-plate move applies
         let t = Transform { translate: whole.translate, ..Transform::default() };
-        return Ok(Parts { mesh, preserve: true, transform: t, labels });
+        return Ok(Parts { mesh, preserve: true, transform: t, labels, pieces });
     }
     let path = req.get("inputPath").and_then(|p| p.as_str()).ok_or_else(|| EngineError::invalid("give models or inputPath"))?;
     let name = PathBuf::from(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     // one part, centred by the engine: its label goes on the biggest skate
-    Ok(Parts { mesh: load_mesh(&PathBuf::from(path))?, preserve: false, transform: whole, labels: vec![(name, f64::NAN, f64::NAN)] })
+    let mesh = load_mesh(&PathBuf::from(path))?;
+    let pieces = vec![crate::pipeline::Piece { start: 0, end: mesh.triangles.len(), support: None }];
+    Ok(Parts { mesh, preserve: false, transform: whole, labels: vec![(name, f64::NAN, f64::NAN)], pieces })
 }
 
 fn manual_points(req: &Value) -> Vec<[f64; 3]> {
@@ -269,6 +275,26 @@ fn manual_points(req: &Value) -> Vec<[f64; 3]> {
 }
 
 /// POST /api/v1/preview: plan the supports for the 3D view.
+/// Per-part supports: when any model carries its own `support`, each part's choice (a part without
+/// one takes the plate's). A part's `{ enabled: false }` is None; one with `candidates` is Auto.
+fn choices(req: &Value, parts: &Parts) -> Result<Option<Vec<crate::pipeline::Choice>>> {
+    use crate::pipeline::Choice;
+    if !parts.pieces.iter().any(|p| p.support.is_some()) {
+        return Ok(None);
+    }
+    let plate = req.get("support").cloned().unwrap_or(json!({}));
+    let one = |v: &Value| -> Result<Choice> {
+        if v.get("enabled").and_then(|e| e.as_bool()) == Some(false) {
+            return Ok(Choice::None);
+        }
+        if let Some(c) = v.get("candidates").and_then(|c| c.as_array()).filter(|c| !c.is_empty()) {
+            return Ok(Choice::Auto(c.iter().map(|x| support_config(&json!({ "support": x }))).collect::<Result<Vec<_>>>()?));
+        }
+        Ok(Choice::Profile(support_config(&json!({ "support": v }))?))
+    };
+    parts.pieces.iter().map(|p| one(p.support.as_ref().unwrap_or(&plate))).collect::<Result<Vec<_>>>().map(Some)
+}
+
 /// The support settings with the parts' names for the skate's label.
 fn support_for(req: &Value, parts: &Parts) -> Result<SupportConfig> {
     let mut support = support_config(req)?;
@@ -281,6 +307,17 @@ fn support_for(req: &Value, parts: &Parts) -> Result<SupportConfig> {
 pub fn preview(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBool) -> Result<Value> {
     let cfg = print_config(req)?;
     let parts = parts(req)?;
+    // supports per part (models[].support): each planned with its own choice, one base under all
+    if let Some(ch) = choices(req, &parts)? {
+        let mut plate = support_for(req, &parts)?;
+        plate.enabled = true;
+        let given = req.get("previewPlan").filter(|v| v.is_object()).map(|v| plan_from_preview(v, &cfg, &plate)).filter(|g| g.has_geometry());
+        let (mut p, infos) = pipeline::prepare_parts(&parts, &cfg, &plate, &ch, given, progress, cancel)?;
+        hollow_into(&mut p, &cfg, &plate, req, progress, cancel)?;
+        let mut answer = preview_answer(&cfg, &plate, p)?;
+        answer["parts"] = json!(infos);
+        return Ok(answer);
+    }
     // Auto: support.candidates, lightest first; each is planned in turn and the first whose tips
     // carry the biggest layer's peel (peel_stress under TIP_STRESS_LIMIT_MPA) is kept, else the last
     let candidates: Vec<Value> = req.get("support").and_then(|s| s.get("candidates")).and_then(|c| c.as_array()).cloned().unwrap_or_default();
@@ -371,7 +408,14 @@ pub fn slice(req: &Value, progress: &(dyn Fn(String) + Sync), cancel: &AtomicBoo
     // the supports Hangar shows, sliced exactly (what you see is what you print)
     let given = req.get("previewPlan").filter(|v| v.is_object()).map(|v| plan_from_preview(v, &cfg, &support));
     let given = given.filter(|g| g.has_geometry() || support.bed_interface.is_base());
-    let mut p = pipeline::prepare(&parts, &cfg, &support, given, &manual_points(req), progress, cancel)?;
+    let mut p = if let Some(ch) = choices(req, &parts)? {
+        let mut plate = support.clone();
+        plate.enabled = true;
+        let given = req.get("previewPlan").filter(|v| v.is_object()).map(|v| plan_from_preview(v, &cfg, &plate)).filter(|g| g.has_geometry());
+        pipeline::prepare_parts(&parts, &cfg, &plate, &ch, given, progress, cancel)?.0
+    } else {
+        pipeline::prepare(&parts, &cfg, &support, given, &manual_points(req), progress, cancel)?
+    };
     hollow_into(&mut p, &cfg, &support, req, progress, cancel)?;
     let out = pipeline::slice(&p, &cfg, format, &output, Some(&preview_dir), scale, progress, cancel)?;
     Ok(json!({
