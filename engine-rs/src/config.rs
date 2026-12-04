@@ -256,6 +256,10 @@ pub struct SupportConfig {
     pub spherical_contact_diameter_mm: f64,
     pub spherical_contact_inset_mm: f64,
     pub tip_length_mm: f64,
+    /// The ball where each tip meets the part: its diameter (0: as wide as the tip there) and how far
+    /// its centre sits into the part along the surface's normal (0: on the surface; negative: out of it).
+    pub tip_sphere_diameter_mm: f64,
+    pub tip_sphere_depth_mm: f64,
     pub foot_radius_mm: f64,
     pub bed_interface: BedInterface,
     pub raft_margin_mm: f64,
@@ -318,6 +322,8 @@ impl Default for SupportConfig {
             spherical_contact_diameter_mm: 0.6,
             spherical_contact_inset_mm: 0.05,
             tip_length_mm: 0.8,
+            tip_sphere_diameter_mm: 0.0,
+            tip_sphere_depth_mm: 0.0,
             foot_radius_mm: 0.8,
             bed_interface: BedInterface::Skate,
             raft_margin_mm: 0.6,
@@ -365,6 +371,8 @@ impl SupportConfig {
         c(self.skate_rim_height_mm <= 10.0, "skateRimHeight must be at most 10 mm")?;
         c(self.base_taper >= 1.0 && self.base_taper <= 4.0, "baseTaper must be between 1 and 4")?;
         c(self.joint_sphere_scale >= 0.0 && self.joint_sphere_scale <= 3.0, "jointSphereScale must be between 0 and 3")?;
+        c(self.tip_sphere_diameter_mm >= 0.0 && self.tip_sphere_diameter_mm <= 5.0, "tipSphereDiameter must be between 0 and 5 mm")?;
+        c(self.tip_sphere_depth_mm.abs() <= 5.0, "tipSphereDepth must be between -5 and 5 mm")?;
         for (name, v) in [
             ("support_spacing_mm", self.support_spacing_mm),
             ("post_radius_mm", self.post_radius_mm),

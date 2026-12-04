@@ -24,7 +24,10 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
 - **Trees:** nearby posts lean onto a neighbour's trunk instead of each reaching the plate.
 - **Shape:** posts are thicker at the plate (`baseTaper`), with a ball at every bend
   (`jointSphereScale`, default 1: as wide as the post) and a ball where each tip meets the part,
-  as wide as the tip (`tipSphereRadius` in the preview).
+  as wide as the tip unless `tipSphereDiameter` (mm) says otherwise. `tipSphereDepth` (mm) sets
+  how far its centre sits into the part along the surface's normal: 0 on the surface (default),
+  positive into the part, negative out of it. A thinner tip on fine detail gets a ball smaller in
+  step. The preview gives each support's `tipSphereRadius` and centre (`tipSphereX/Y/Z`).
 - **Base:** the raft or skate is only under the posts that stand on the plate. `bedInterface`
   defaults to `skate`: a tray that gets wider going up. A thin pad (`bedInterfaceThickness`, default
   0.35 mm) sits inside a thicker rim (`skateRimHeight`, default 1.5 mm; `skateRimWidth` at its top,
