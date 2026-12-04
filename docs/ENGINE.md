@@ -19,9 +19,18 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
   flat areas (peel density). Or give densities in supports per cm²: `minDensity`, the fewest
   anywhere, and `maxDensity`, the most, which big flat areas approach (they set `spacing` =
   10 / √minDensity and `peelMaxBoost` = √(maxDensity / minDensity)).
-- **Posts:** straight down to the plate, leaning past the part, or standing on the part as a last
-  resort.
-- **Trees:** nearby posts lean onto a neighbour's trunk instead of each reaching the plate.
+- **Posts:** straight down to the plate, or standing on the part as a last resort. Where the part
+  is in the way of the straight drop, the post leans out from its joint (at most the support angle,
+  45° at worst) only until it has a clear drop, and a trunk stands straight from there (a knee),
+  rather than one long post leaning all the way to the plate.
+- **Trees:** posts near each other merge where both can reach at the support angle, into a trunk
+  that can merge again lower down, as long as that saves material. A trunk is a support with no tip
+  of its own (`role: "column"`, its tip at its joint, `tipSphereRadius` 0); the posts that meet on it
+  are `kind: "tree"` with their base there. A trunk is as thick as its `load` (tips carried) needs:
+  √load times a post, at most 2.5 times. `supportCount` and `tips` count tips, not trunks.
+- **Stiff posts:** a post is made thick enough that its longest unbraced stretch is at most 40
+  times its width (braces along it split it), where the part leaves it room, up to 2 mm across;
+  the report's `slenderness` is the most slender post's stretch over width after that.
 - **Shape:** posts are thicker at the plate (`baseTaper`), with a ball at every bend
   (`jointSphereScale`, default 1: as wide as the post) and a ball where each tip meets the part,
   as wide as the tip unless `tipSphereDiameter` (mm) says otherwise. `tipSphereDepth` (mm) sets
