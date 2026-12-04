@@ -218,10 +218,56 @@ impl<'a> Normals<'a> {
 
     /// The outward normal of the downward-facing surface at (x, y) nearest height z.
     fn at(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
+        self.find(x, y, z).unwrap_or([0.0, 0.0, -1.0])
+    }
+
+    /// Where a tip touches: which way it should point, and how thick it can be.
+    ///
+    /// A tip stands perpendicular to the surface it holds (along its normal), unless the surface
+    /// turns faster than the tip is wide. The normals are read on two rings round the spot: at the
+    /// tip's radius and at twice it. Alike on both (within about 18°): the surface is smooth under
+    /// the tip, so it points along the normal there. Alike only on the inner ring: a feature
+    /// smaller than the tip (a ridge, a fillet, fine texture), so a thinner tip (60%) holds it,
+    /// still along the normal. Not alike even there: the surface is rougher than any tip could
+    /// follow, so the tip points along the area's average normal, thin.
+    fn aim(&self, x: f64, y: f64, z: f64, tip_r: f64) -> ([f64; 3], f64) {
+        let Some(n0) = self.find(x, y, z) else { return ([0.0, 0.0, -1.0], tip_r) };
+        let ring = |rho: f64| -> ([f64; 3], usize) {
+            let mut sum = n0;
+            let mut count = 1;
+            for k in 0..16 {
+                let a = k as f64 * std::f64::consts::TAU / 16.0;
+                if let Some(n) = self.find(x + rho * a.cos(), y + rho * a.sin(), z) {
+                    sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+                    count += 1;
+                }
+            }
+            (sum, count)
+        };
+        // how alike the normals are: 1 when they all agree
+        let alike = |(sum, count): ([f64; 3], usize)| (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt() / count as f64;
+        const SMOOTH: f64 = 0.95;
+        let thin = (tip_r * 0.6).max(0.08).min(tip_r);
+        let outer = ring(2.0 * tip_r);
+        if alike(outer) >= SMOOTH {
+            return (n0, tip_r);
+        }
+        let inner = ring(tip_r);
+        if alike(inner) >= SMOOTH {
+            return (n0, thin);
+        }
+        // the average over both rings
+        let sum = [outer.0[0] + inner.0[0], outer.0[1] + inner.0[1], outer.0[2] + inner.0[2]];
+        let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+        let mean = if len > 1e-6 && sum[2] < 0.0 { [sum[0] / len, sum[1] / len, sum[2] / len] } else { [0.0, 0.0, -1.0] };
+        (mean, thin)
+    }
+
+    fn find(&self, x: f64, y: f64, z: f64) -> Option<[f64; 3]> {
         let cx = ((x - self.x0) / self.cell).floor();
         let cy = ((y - self.y0) / self.cell).floor();
         if cx < 0.0 || cy < 0.0 || cx as usize >= self.w || cy as usize >= self.h {
-            return [0.0, 0.0, -1.0];
+            return None;
         }
         let mut best: Option<(f64, [f64; 3])> = None;
         for &i in &self.buckets[cy as usize * self.w + cx as usize] {
@@ -233,7 +279,7 @@ impl<'a> Normals<'a> {
                 }
             }
         }
-        best.map(|(_, n)| n).unwrap_or([0.0, 0.0, -1.0])
+        best.map(|(_, n)| n)
     }
 }
 
@@ -313,7 +359,7 @@ pub fn plan(
     // the tips that couldn't stand on anything branch onto a post that could
     for c in stuck {
         let placed = tip_and_joint(&grid, &normals, cfg, support, c)
-            .and_then(|(tip, joint, n)| branch_onto(&grid, support, tip, joint, n, "branch", &supports));
+            .and_then(|(tip, joint, n, tip_r)| branch_onto(&grid, support, tip, joint, n, tip_r, "branch", &supports));
         match placed {
             Some((j, s)) => {
                 supports[j].load += 1;
@@ -568,13 +614,19 @@ fn flood(mask: &[u8], w: usize, h: usize, start: usize, seen: &mut [u32], id: u3
 /// Where a contact's tip touches the part, where its joint is, and the surface normal there.
 /// The tip runs out along the normal (at most 45° from straight down). Where that would end inside
 /// the part (a narrow gap above another bit of it), shorter, straight-down tips are tried.
-fn tip_and_joint(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+/// The steepest a tip leans from straight down: past this its joint would be no lower than the tip.
+const MAX_TIP_LEAN_DEG: f64 = 80.0;
+
+/// A tip, its joint, the way it points and its radius (see Normals::aim).
+fn tip_and_joint(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<([f64; 3], [f64; 3], [f64; 3], f64)> {
     let lh = grid.layer_h;
     let tip_z = (c.layer as f64 + 1.0) * lh;
     let tip = [c.x, c.y, tip_z];
-    let n = normals.at(c.x, c.y, (c.layer as f64) * lh);
+    // perpendicular to the surface (its normal), or the area's average where the surface is finer
+    // than the tip
+    let (n, tip_r) = normals.aim(c.x, c.y, (c.layer as f64) * lh, support.tip_radius_mm);
     let horiz = (n[0] * n[0] + n[1] * n[1]).sqrt();
-    let angle = horiz.atan2((-n[2]).max(1e-6)).min(45f64.to_radians());
+    let angle = horiz.atan2((-n[2]).max(1e-6)).min(MAX_TIP_LEAN_DEG.to_radians());
     let (hx, hy) = if horiz > 1e-6 { (n[0] / horiz, n[1] / horiz) } else { (0.0, 0.0) };
     let tl = support.tip_length_mm;
     let r = support.post_radius_mm;
@@ -583,11 +635,11 @@ fn tip_and_joint(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &Su
     let room = |j: &[f64; 3]| j[2] > support.bed_interface_thickness_mm + r && on_plate(j) && !grid.layer_at(j[2]).is_some_and(|l| grid.disk_hits(l, j[0], j[1], 0.0));
     let along = [c.x + hx * angle.sin() * tl, c.y + hy * angle.sin() * tl, tip_z - angle.cos() * tl];
     // along the normal if that tip is clear of the part; else straight down (as before)
-    if room(&along) && grid.rod_clear(along, tip, r, support.tip_radius_mm, along[2], tip_z - 3.0 * lh, 0.0) {
-        return Some((tip, along, n));
+    if room(&along) && grid.rod_clear(along, tip, r, tip_r, along[2], tip_z - 3.0 * lh, 0.0) {
+        return Some((tip, along, n, tip_r));
     }
     // straight down, shorter where the part is close under the tip
-    [1.0, 0.7, 0.5, 0.35].iter().map(|k| [c.x, c.y, tip_z - tl * k]).find(|j| room(j)).map(|j| (tip, j, n))
+    [1.0, 0.7, 0.5, 0.35].iter().map(|k| [c.x, c.y, tip_z - tl * k]).find(|j| room(j)).map(|j| (tip, j, n, tip_r))
 }
 
 /// A tip over a gap too narrow for a joint: a short pin straight down to the part under it.
@@ -617,7 +669,7 @@ fn pin_across_gap(grid: &Grid, support: &SupportConfig, c: &Contact, normal: [f6
 
 fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<Support> {
     let lh = grid.layer_h;
-    let Some((tip, joint, normal)) = tip_and_joint(grid, normals, cfg, support, c) else {
+    let Some((tip, joint, normal, tip_r)) = tip_and_joint(grid, normals, cfg, support, c) else {
         // no room for a joint under the tip: a pin across the gap, if there is part under it
         return pin_across_gap(grid, support, c, normals.at(c.x, c.y, c.layer as f64 * lh));
     };
@@ -627,7 +679,7 @@ fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportCon
         tip,
         joint,
         base,
-        tip_radius: support.tip_radius_mm,
+        tip_radius: tip_r,
         joint_radius: r,
         base_radius: r,
         kind,
@@ -708,7 +760,7 @@ fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportCon
 
 /// For a tip that couldn't stand on anything: a branch from its joint onto the nearest post that
 /// did, leaning at most 45°. None if no post is within reach and clear of the part.
-fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64; 3], normal: [f64; 3], role: &'static str, supports: &[Support]) -> Option<(usize, Support)> {
+fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64; 3], normal: [f64; 3], tip_r: f64, role: &'static str, supports: &[Support]) -> Option<(usize, Support)> {
     let tan_max = FALLBACK_ANGLE_DEG.to_radians().tan();
     let r = support.post_radius_mm;
     let lh = grid.layer_h;
@@ -744,7 +796,7 @@ fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64;
             tip,
             joint,
             base: junction,
-            tip_radius: support.tip_radius_mm,
+            tip_radius: tip_r,
             joint_radius: r,
             base_radius: r,
             kind: Kind::Tree,
@@ -890,3 +942,66 @@ fn braces(grid: &Grid, support: &SupportConfig, supports: &[Support]) -> Vec<Bra
 }
 
 
+
+#[cfg(test)]
+mod tip_aim_tests {
+    use super::*;
+    use crate::mesh::Mesh;
+
+    /// A downward-facing surface z = f(x, y) over [0, 20]², as triangles on a `step` grid.
+    fn surface(step: f64, f: impl Fn(f64, f64) -> f64) -> PreparedMesh {
+        let n = (20.0 / step) as usize;
+        let mut triangles = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                let (x0, y0, x1, y1) = (i as f64 * step, j as f64 * step, (i + 1) as f64 * step, (j + 1) as f64 * step);
+                let p = |x: f64, y: f64| [x, y, f(x, y)];
+                for mut t in [[p(x0, y0), p(x1, y0), p(x1, y1)], [p(x0, y0), p(x1, y1), p(x0, y1)]] {
+                    // wound so its normal points down (the part is above it)
+                    if tri_normal(&t)[2] > 0.0 {
+                        t.swap(1, 2);
+                    }
+                    triangles.push(t);
+                }
+            }
+        }
+        PreparedMesh { mesh: Mesh { triangles }, layer_count: 0, height_mm: 0.0, layer_triangles: Vec::new() }
+    }
+
+    fn deg_from_down(n: [f64; 3]) -> f64 {
+        (-n[2]).clamp(-1.0, 1.0).acos().to_degrees()
+    }
+
+    #[test]
+    fn a_tip_stands_perpendicular_to_a_smooth_surface() {
+        // a plane sloping 30 degrees
+        let m = surface(0.5, |x, _| 10.0 + x * 30f64.to_radians().tan());
+        let normals = Normals::new(&m);
+        let z = 10.0 + 10.0 * 30f64.to_radians().tan();
+        let (n, r) = normals.aim(10.0, 10.0, z, 0.18);
+        assert!((deg_from_down(n) - 30.0).abs() < 1.0, "tip leans {:.1} deg", deg_from_down(n));
+        assert_eq!(r, 0.18, "full tip on a smooth surface");
+    }
+
+    #[test]
+    fn a_feature_finer_than_the_tip_gets_a_thinner_tip_or_the_average_normal() {
+        // ridges 0.5 mm apart, sides at +-40 degrees: finer than a 0.36 mm tip's outer ring
+        let m = surface(0.05, |x, _| {
+            let k = (x / 0.25).floor();
+            let t = x - k * 0.25;
+            10.0 + if k as i64 % 2 == 0 { t } else { 0.25 - t } * 40f64.to_radians().tan()
+        });
+        let normals = Normals::new(&m);
+        let (n, r) = normals.aim(10.1, 10.0, 10.1, 0.18);
+        assert!(r < 0.18, "a thinner tip on fine detail ({r})");
+        // the ridges average out to straight down, near enough (or a thin tip along one face)
+        assert!(deg_from_down(n) <= 41.0, "{:.1} deg", deg_from_down(n));
+        // rough everywhere at the tip's scale: the average normal, thin
+        // bumps about 0.7 mm apart (a tip's width), sides up to about 45 degrees
+        let m = surface(0.05, |x, y| 10.0 + 0.08 * ((x * 9.0).sin() + (y * 9.5).cos()));
+        let normals = Normals::new(&m);
+        let (n, r) = normals.aim(10.0, 10.0, 10.0, 0.18);
+        assert!(r < 0.18);
+        assert!(deg_from_down(n) < 25.0, "rough: average normal {:.1} deg", deg_from_down(n));
+    }
+}
