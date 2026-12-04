@@ -421,7 +421,7 @@ mod tests {
     use crate::config::TipType;
 
     fn post(x: f64, y: f64) -> Support {
-        Support { tip: [x, y, 10.0], joint: [x, y, 9.0], base: [x, y, 0.0], tip_radius: 0.2, joint_radius: 0.3, base_radius: 0.5, kind: Kind::Bed, role: "test", load: 1, tip_type: TipType::Cone, normal: [0.0, 0.0, -1.0] }
+        Support { tip: [x, y, 10.0], joint: [x, y, 9.0], base: [x, y, 0.0], tip_radius: 0.2, joint_radius: 0.3, base_radius: 0.5, kind: Kind::Bed, role: "test", load: 1, tip_type: TipType::Cone, normal: [0.0, 0.0, -1.0], density: 0.0 }
     }
 
     #[test]

@@ -312,6 +312,8 @@ struct Contact {
     layer: usize,
     role: &'static str,
     patch_mm2: f64,
+    /// supports per cm² peel density aimed for here
+    density: f64,
 }
 
 /// Without supports: the bits of the parts that start in mid-air (an island above the first
@@ -359,7 +361,7 @@ pub fn plan(
     // the tips that couldn't stand on anything branch onto a post that could
     for c in stuck {
         let placed = tip_and_joint(&grid, &normals, cfg, support, c)
-            .and_then(|(tip, joint, n, tip_r)| branch_onto(&grid, support, tip, joint, n, tip_r, "branch", &supports));
+            .and_then(|(tip, joint, n, tip_r)| branch_onto(&grid, support, tip, joint, n, tip_r, c.density, "branch", &supports));
         match placed {
             Some((j, s)) => {
                 supports[j].load += 1;
@@ -435,7 +437,7 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
 
     for m in manual {
         if let Some(l) = grid.layer_at(m[2]) {
-            contacts.push(Contact { x: m[0], y: m[1], layer: l, role: "manual", patch_mm2: 0.0 });
+            contacts.push(Contact { x: m[0], y: m[1], layer: l, role: "manual", patch_mm2: 0.0, density: 100.0 / (spacing * spacing) });
             let bx = ((m[0] - grid.x0) / bucket) as usize;
             let by = ((m[1] - grid.y0) / bucket) as usize;
             if bx < bw && by < bh {
@@ -528,7 +530,7 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
                     if near_tip(&tip_buckets, x, y, z, s * 0.75) {
                         continue;
                     }
-                    contacts.push(Contact { x, y, layer: i, role: if island { "island" } else { "overhang" }, patch_mm2: area_mm2 });
+                    contacts.push(Contact { x, y, layer: i, role: if island { "island" } else { "overhang" }, patch_mm2: area_mm2, density: 100.0 / (s * s) });
                     let bx = ((x - grid.x0) / bucket) as usize;
                     let by = ((y - grid.y0) / bucket) as usize;
                     tip_buckets[by * bw + bx].push((x, y, z));
@@ -670,6 +672,7 @@ fn pin_across_gap(grid: &Grid, support: &SupportConfig, c: &Contact, normal: [f6
         load: 1,
         tip_type: support.tip_type,
         normal,
+        density: c.density,
     })
 }
 
@@ -693,6 +696,7 @@ fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportCon
         load: 1,
         tip_type: support.tip_type,
         normal,
+        density: c.density,
     };
     // straight down
     let below = [joint[0], joint[1], 0.0];
@@ -766,7 +770,7 @@ fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportCon
 
 /// For a tip that couldn't stand on anything: a branch from its joint onto the nearest post that
 /// did, leaning at most 45°. None if no post is within reach and clear of the part.
-fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64; 3], normal: [f64; 3], tip_r: f64, role: &'static str, supports: &[Support]) -> Option<(usize, Support)> {
+fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64; 3], normal: [f64; 3], tip_r: f64, density: f64, role: &'static str, supports: &[Support]) -> Option<(usize, Support)> {
     let tan_max = FALLBACK_ANGLE_DEG.to_radians().tan();
     let r = support.post_radius_mm;
     let lh = grid.layer_h;
@@ -810,6 +814,7 @@ fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64;
             load: 1,
             tip_type: support.tip_type,
             normal,
+            density,
         },
     ))
 }
@@ -1071,6 +1076,15 @@ mod overhang_tests {
         assert!(crate::api::support_config(&serde_json::json!({ "support": { "maxDensity": 5.0 } })).is_err());
         // spacing still works on its own
         assert_eq!(crate::api::support_config(&serde_json::json!({ "support": { "spacing": 3.0 } })).unwrap().support_spacing_mm, 3.0);
+    }
+
+    #[test]
+    fn each_support_says_the_density_peel_density_gave_it() {
+        // a flat 20 x 20 mm underside: 400 mm2 at once, peel density's boost hits its cap (2x closer)
+        let p = plan_for(&slab(0.0));
+        let most = p.supports.iter().map(|s| s.density).fold(0.0, f64::max);
+        assert!((most - 25.0).abs() < 0.5, "a 4 mm spacing, twice as close: 25 per cm2 (got {most})");
+        assert!(p.supports.iter().all(|s| s.density > 0.0));
     }
 
 }
