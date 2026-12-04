@@ -160,8 +160,8 @@ impl Path {
         for c in (0..n).step_by(((0.25 / self.step) as usize).max(1)) {
             let bend: f64 = (0..=2 * half).map(|j| turn[(c + n - half + j) % n]).sum();
             let back = (self.pts[c][1] - ylo) / (yhi - ylo).max(1e-6);
-            // a radian of bend outweighs going round to the back
-            let score = bend + 0.5 * back;
+            // the front unless the back is straighter by more than about a radian of bend
+            let score = bend + 1.0 * back;
             if score < best.0 {
                 best = (score, c);
             }
