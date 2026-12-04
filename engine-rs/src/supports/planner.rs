@@ -23,6 +23,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const CELL_MM: f64 = 0.1;
 /// Most tips a trunk carries (itself included).
 const MAX_TRUNK_LOAD: u32 = 6;
+/// An attached overhang patch this small (mm2: about 0.5 x 0.5 mm, which cures as a short
+/// cantilever) that no support can reach is left as it is.
+const SMALL_OVERHANG_MM2: f64 = 0.25;
+/// A post as thin as a tip, through a slot too narrow for a normal one.
+const THIN_ROLE: &str = "thin";
+/// A post may stand on the part this close under its joint (a short pin).
+const MIN_PIN_MM: f64 = 0.3;
+/// How far from vertical a post or branch may lean when nothing else reaches the spot.
+const FALLBACK_ANGLE_DEG: f64 = 45.0;
 /// A branch joins a trunk at least this far above the trunk's foot.
 const MIN_JUNCTION_HEIGHT_MM: f64 = 1.5;
 
@@ -32,6 +41,8 @@ pub struct Report {
     pub residual_islands: Vec<(f64, f64, f64, f64)>, // x, y, z, area mm2
     pub tips: usize,
     pub trees: usize,
+    /// tiny overhangs on held part that no support could reach (they don't float)
+    pub unreached_overhangs: usize,
 }
 
 impl Report {
@@ -45,6 +56,7 @@ impl Report {
             "suctionCupCount": 0,
             "suctionCups": [],
             "treeBranches": self.trees,
+            "unreachedOverhangs": self.unreached_overhangs,
         })
     }
 }
@@ -247,12 +259,13 @@ fn vertical_hit(t: &[[f64; 3]; 3], x: f64, y: f64) -> Option<f64> {
     (l1 >= e && l2 >= e && l3 >= e).then(|| l1 * a[2] + l2 * b[2] + l3 * c[2])
 }
 
-/// A tip to place: where, and which layer.
+/// A tip to place: where, which layer, and how big the patch that asked for it was (mm2).
 struct Contact {
     x: f64,
     y: f64,
     layer: usize,
     role: &'static str,
+    patch_mm2: f64,
 }
 
 /// Without supports: the bits of the parts that start in mid-air (an island above the first
@@ -290,13 +303,30 @@ pub fn plan(
     // tips, joints and posts, each routed on its own (in parallel)
     let routed: Vec<Option<Support>> = contacts.par_iter().map(|c| route(&grid, &normals, cfg, support, c)).collect();
     let mut supports: Vec<Support> = Vec::with_capacity(routed.len());
+    let mut stuck: Vec<&Contact> = Vec::new();
     for (c, r) in contacts.iter().zip(routed) {
         match r {
             Some(s) => supports.push(s),
+            None => stuck.push(c),
+        }
+    }
+    // the tips that couldn't stand on anything branch onto a post that could
+    for c in stuck {
+        let placed = tip_and_joint(&grid, &normals, cfg, support, c)
+            .and_then(|(tip, joint, n)| branch_onto(&grid, support, tip, joint, n, "branch", &supports));
+        match placed {
+            Some((j, s)) => {
+                supports[j].load += 1;
+                supports.push(s);
+            }
+            None if c.role == "overhang" && c.patch_mm2 <= SMALL_OVERHANG_MM2 => {
+                // a speck of overhang on held part (a slot's top, a lip): it may droop, but it
+                // can't float off, so it doesn't stop the slice
+                report.unreached_overhangs += 1;
+            }
             None => {
                 report.failed_routes += 1;
-                let (x, y) = (c.x, c.y);
-                report.residual_islands.push((x, y, (c.layer as f64 + 0.5) * grid.layer_h, CELL_MM * CELL_MM));
+                report.residual_islands.push((c.x, c.y, (c.layer as f64 + 0.5) * grid.layer_h, c.patch_mm2.max(CELL_MM * CELL_MM)));
             }
         }
     }
@@ -359,7 +389,7 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
 
     for m in manual {
         if let Some(l) = grid.layer_at(m[2]) {
-            contacts.push(Contact { x: m[0], y: m[1], layer: l, role: "manual" });
+            contacts.push(Contact { x: m[0], y: m[1], layer: l, role: "manual", patch_mm2: 0.0 });
             let bx = ((m[0] - grid.x0) / bucket) as usize;
             let by = ((m[1] - grid.y0) / bucket) as usize;
             if bx < bw && by < bh {
@@ -452,7 +482,7 @@ fn find_contacts(grid: &Grid, support: &SupportConfig, manual: &[[f64; 3]], prog
                     if near_tip(&tip_buckets, x, y, z, s * 0.75) {
                         continue;
                     }
-                    contacts.push(Contact { x, y, layer: i, role: if island { "island" } else { "overhang" } });
+                    contacts.push(Contact { x, y, layer: i, role: if island { "island" } else { "overhang" }, patch_mm2: area_mm2 });
                     let bx = ((x - grid.x0) / bucket) as usize;
                     let by = ((y - grid.y0) / bucket) as usize;
                     tip_buckets[by * bw + bx].push((x, y, z));
@@ -535,33 +565,64 @@ fn flood(mask: &[u8], w: usize, h: usize, start: usize, seen: &mut [u32], id: u3
 }
 
 /// Tip, joint and a post to something solid for one contact.
-fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<Support> {
+/// Where a contact's tip touches the part, where its joint is, and the surface normal there.
+/// The tip runs out along the normal (at most 45° from straight down). Where that would end inside
+/// the part (a narrow gap above another bit of it), shorter, straight-down tips are tried.
+fn tip_and_joint(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let lh = grid.layer_h;
-    // the tip sinks one layer into the part, like the Python engine's
     let tip_z = (c.layer as f64 + 1.0) * lh;
     let tip = [c.x, c.y, tip_z];
     let n = normals.at(c.x, c.y, (c.layer as f64) * lh);
-    // the tip runs out along the normal, but never more than 45° from straight down
     let horiz = (n[0] * n[0] + n[1] * n[1]).sqrt();
     let angle = horiz.atan2((-n[2]).max(1e-6)).min(45f64.to_radians());
     let (hx, hy) = if horiz > 1e-6 { (n[0] / horiz, n[1] / horiz) } else { (0.0, 0.0) };
     let tl = support.tip_length_mm;
-    let mut joint = [c.x + hx * angle.sin() * tl, c.y + hy * angle.sin() * tl, tip_z - angle.cos() * tl];
-    if joint[0] < 0.0 || joint[1] < 0.0 || joint[0] > cfg.size_x_mm || joint[1] > cfg.size_y_mm {
-        joint = [c.x, c.y, tip_z - tl];
+    let r = support.post_radius_mm;
+    let on_plate = |j: &[f64; 3]| j[0] >= 0.0 && j[1] >= 0.0 && j[0] <= cfg.size_x_mm && j[1] <= cfg.size_y_mm;
+    // a joint must be above the base, on the plate, and not inside the part
+    let room = |j: &[f64; 3]| j[2] > support.bed_interface_thickness_mm + r && on_plate(j) && !grid.layer_at(j[2]).is_some_and(|l| grid.disk_hits(l, j[0], j[1], 0.0));
+    let along = [c.x + hx * angle.sin() * tl, c.y + hy * angle.sin() * tl, tip_z - angle.cos() * tl];
+    // along the normal if that tip is clear of the part; else straight down (as before)
+    if room(&along) && grid.rod_clear(along, tip, r, support.tip_radius_mm, along[2], tip_z - 3.0 * lh, 0.0) {
+        return Some((tip, along, n));
     }
+    // straight down, shorter where the part is close under the tip
+    [1.0, 0.7, 0.5, 0.35].iter().map(|k| [c.x, c.y, tip_z - tl * k]).find(|j| room(j)).map(|j| (tip, j, n))
+}
+
+/// A tip over a gap too narrow for a joint: a short pin straight down to the part under it.
+fn pin_across_gap(grid: &Grid, support: &SupportConfig, c: &Contact, normal: [f64; 3]) -> Option<Support> {
+    let lh = grid.layer_h;
+    let tip = [c.x, c.y, (c.layer as f64 + 1.0) * lh];
+    let surface = grid.surface_below(c.x, c.y, tip[2] - lh)?;
+    let gap = tip[2] - surface;
+    if gap < 2.0 * lh || gap > support.tip_length_mm * 1.5 {
+        return None;
+    }
+    let r = support.tip_radius_mm;
+    Some(Support {
+        tip,
+        joint: [c.x, c.y, surface + gap * 0.5],
+        base: [c.x, c.y, surface],
+        tip_radius: r,
+        joint_radius: r,
+        base_radius: r,
+        kind: Kind::Model,
+        role: "pin",
+        load: 1,
+        tip_type: support.tip_type,
+        normal,
+    })
+}
+
+fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportConfig, c: &Contact) -> Option<Support> {
+    let lh = grid.layer_h;
+    let Some((tip, joint, normal)) = tip_and_joint(grid, normals, cfg, support, c) else {
+        // no room for a joint under the tip: a pin across the gap, if there is part under it
+        return pin_across_gap(grid, support, c, normals.at(c.x, c.y, c.layer as f64 * lh));
+    };
     let r = support.post_radius_mm;
     let clear = support.collision_clearance_mm;
-    let interface = support.bed_interface_thickness_mm;
-    if joint[2] <= interface + r {
-        return None; // too close to the plate for a support
-    }
-    let normal = n;
-    // the tip itself mustn't pass through another bit of the part on its way out
-    if !grid.rod_clear(joint, tip, r, support.tip_radius_mm, joint[2], tip_z - 3.0 * lh, 0.0) {
-        joint = [c.x, c.y, tip_z - tl];
-    }
-    let joint = joint;
     let make = |base: [f64; 3], kind: Kind| Support {
         tip,
         joint,
@@ -580,38 +641,119 @@ fn route(grid: &Grid, normals: &Normals, cfg: &PrintConfig, support: &SupportCon
     if grid.rod_clear(below, joint, r, r, 0.0, joint[2] - lh, clear) {
         return Some(make(below, Kind::Bed));
     }
-    // leaning to get past the part (up to the maximum support angle)
-    let max_off = joint[2] * support.max_support_angle_deg.to_radians().tan();
-    let mut best: Option<[f64; 3]> = None;
-    'search: for ring in 1..=8 {
-        let d = max_off * ring as f64 / 8.0;
-        for k in 0..16 {
-            let a = k as f64 * std::f64::consts::TAU / 16.0;
-            let b = [joint[0] + d * a.cos(), joint[1] + d * a.sin(), 0.0];
-            if b[0] < 0.5 || b[1] < 0.5 || b[0] > cfg.size_x_mm - 0.5 || b[1] > cfg.size_y_mm - 0.5 {
-                continue;
+    // leaning to get past the part: up to the maximum support angle, then (rather than leave
+    // the spot unsupported) up to 45°
+    let lean = |angle_deg: f64| -> Option<[f64; 3]> {
+        let max_off = joint[2] * angle_deg.to_radians().tan();
+        for ring in 1..=12 {
+            let d = max_off * ring as f64 / 12.0;
+            for k in 0..24 {
+                let a = k as f64 * std::f64::consts::TAU / 24.0;
+                let b = [joint[0] + d * a.cos(), joint[1] + d * a.sin(), 0.0];
+                if b[0] < 0.5 || b[1] < 0.5 || b[0] > cfg.size_x_mm - 0.5 || b[1] > cfg.size_y_mm - 0.5 {
+                    continue;
+                }
+                if grid.rod_clear(b, joint, r, r, 0.0, joint[2] - lh, clear) {
+                    return Some(b);
+                }
             }
-            if grid.rod_clear(b, joint, r, r, 0.0, joint[2] - lh, clear) {
-                best = Some(b);
-                break 'search;
+        }
+        None
+    };
+    if let Some(b) = lean(support.max_support_angle_deg) {
+        return Some(make(b, Kind::Bed));
+    }
+    // last resort: stand on the part below, however close (a short pin, thin where it meets it)
+    if let Some(surface) = grid.surface_below(joint[0], joint[1], joint[2]) {
+        if joint[2] - surface >= MIN_PIN_MM {
+            let base = [joint[0], joint[1], surface];
+            // a short stand is as thin as a tip, so it fits between bits of the part
+            let rs = if joint[2] - surface < 2.0 { support.tip_radius_mm } else { r };
+            if grid.rod_clear(base, joint, rs, rs, surface + 2.0 * lh, joint[2] - lh, clear) {
+                let mut s = make(base, Kind::Model);
+                s.base_radius = support.tip_radius_mm;
+                s.joint_radius = rs;
+                return Some(s);
             }
         }
     }
-    if let Some(b) = best {
-        return Some(make(b, Kind::Bed));
+    if support.max_support_angle_deg < FALLBACK_ANGLE_DEG {
+        if let Some(b) = lean(FALLBACK_ANGLE_DEG) {
+            return Some(make(b, Kind::Bed));
+        }
     }
-    // last resort: stand on the part below
-    let surface = grid.surface_below(joint[0], joint[1], joint[2])?;
-    if joint[2] - surface < 1.0 {
-        return None;
-    }
-    let base = [joint[0], joint[1], surface];
-    if grid.rod_clear(base, joint, r, r, surface + 2.0 * lh, joint[2] - lh, clear) {
-        let mut s = make(base, Kind::Model);
-        s.base_radius = support.tip_radius_mm;
+    // a slot narrower than a post (between a ring's prongs, say): a thin post down it, as thin
+    // as the tip, rather than leave the spot floating
+    let thin = support.tip_radius_mm;
+    let thin_lean = |angle_deg: f64| -> Option<[f64; 3]> {
+        let max_off = joint[2] * angle_deg.to_radians().tan();
+        std::iter::once(0.0).chain((1..=12).map(|ring| max_off * ring as f64 / 12.0)).find_map(|d| {
+            (0..if d == 0.0 { 1 } else { 24 }).find_map(|k| {
+                let a = k as f64 * std::f64::consts::TAU / 24.0;
+                let b = [joint[0] + d * a.cos(), joint[1] + d * a.sin(), 0.0];
+                let on = b[0] >= 0.5 && b[1] >= 0.5 && b[0] <= cfg.size_x_mm - 0.5 && b[1] <= cfg.size_y_mm - 0.5;
+                (on && grid.rod_clear(b, joint, thin, thin, 0.0, joint[2] - lh, 0.0)).then_some(b)
+            })
+        })
+    };
+    if let Some(b) = thin_lean(FALLBACK_ANGLE_DEG) {
+        let mut s = make(b, Kind::Bed);
+        s.role = THIN_ROLE;
+        s.joint_radius = thin;
+        s.base_radius = thin;
         return Some(s);
     }
     None
+}
+
+/// For a tip that couldn't stand on anything: a branch from its joint onto the nearest post that
+/// did, leaning at most 45°. None if no post is within reach and clear of the part.
+fn branch_onto(grid: &Grid, support: &SupportConfig, tip: [f64; 3], joint: [f64; 3], normal: [f64; 3], role: &'static str, supports: &[Support]) -> Option<(usize, Support)> {
+    let tan_max = FALLBACK_ANGLE_DEG.to_radians().tan();
+    let r = support.post_radius_mm;
+    let lh = grid.layer_h;
+    let reach = support.max_base_reach_mm.max(support.support_spacing_mm * 4.0);
+    let mut best: Option<(f64, usize, [f64; 3])> = None;
+    for (j, t) in supports.iter().enumerate() {
+        if t.kind == Kind::Tree || t.load >= MAX_TRUNK_LOAD + 2 {
+            continue;
+        }
+        let d = ((t.joint[0] - joint[0]).powi(2) + (t.joint[1] - joint[1]).powi(2)).sqrt();
+        if d > reach {
+            continue;
+        }
+        // going down the post: the first height a branch of at most 45° reaches, clear of the part
+        let mut zj = (joint[2] - d.max(0.3) / tan_max).min(t.joint[2] - 2.0 * t.joint_radius);
+        while zj > t.base[2] + 0.5 {
+            let pt = on_post(t, zj);
+            let dd = ((pt[0] - joint[0]).powi(2) + (pt[1] - joint[1]).powi(2)).sqrt();
+            if dd <= (joint[2] - zj) * tan_max * 1.02 && grid.rod_clear(pt, joint, r, r, zj + lh, joint[2] - lh, support.collision_clearance_mm) {
+                let len = (dd * dd + (joint[2] - zj).powi(2)).sqrt();
+                if best.map_or(true, |(bl, _, _)| len < bl) {
+                    best = Some((len, j, pt));
+                }
+                break;
+            }
+            zj -= 0.5;
+        }
+    }
+    let (_, j, junction) = best?;
+    Some((
+        j,
+        Support {
+            tip,
+            joint,
+            base: junction,
+            tip_radius: support.tip_radius_mm,
+            joint_radius: r,
+            base_radius: r,
+            kind: Kind::Tree,
+            role,
+            load: 1,
+            tip_type: support.tip_type,
+            normal,
+        },
+    ))
 }
 
 /// Point on support t's post at height z.
@@ -684,7 +826,13 @@ fn taper(support: &SupportConfig, supports: &mut [Support]) {
     let r = support.post_radius_mm;
     for s in supports.iter_mut() {
         let carried = (s.load as f64).sqrt();
-        s.joint_radius = r;
+        if s.role == THIN_ROLE {
+            s.base_radius = s.joint_radius * support.base_taper;
+            continue; // a thin post through a narrow slot stays thin
+        }
+        if s.kind != Kind::Model {
+            s.joint_radius = r; // a stand on the part keeps its own (thin when it is short)
+        }
         s.base_radius = match s.kind {
             Kind::Bed => r * support.base_taper * carried,
             Kind::Tree => r,
@@ -740,3 +888,5 @@ fn braces(grid: &Grid, support: &SupportConfig, supports: &[Support]) -> Vec<Bra
     }
     out
 }
+
+
