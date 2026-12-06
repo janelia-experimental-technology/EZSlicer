@@ -177,6 +177,7 @@ pub fn support_config(req: &Value) -> Result<SupportConfig> {
         brace_interval_mm: f(&sv, "braceInterval", 0.0)?,
         collision_clearance_mm: f(&sv, "collisionClearance", 0.08)?,
         tree_supports_enabled: b(&sv, "treeSupportsEnabled", true),
+        perfect: b(&sv, "perfect", false),
         max_support_angle_deg: f(&sv, "maxSupportAngle", 35.0)?,
         max_base_reach_mm: f(&sv, "maxBaseReach", 20.0)?,
         tree_stress_factor: f(&sv, "treeStressFactor", 8.0)?,

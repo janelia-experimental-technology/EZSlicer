@@ -25,8 +25,10 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CELL_MM: f64 = 0.1;
-/// Most tips a trunk carries (itself included).
+/// Most tips a Perfect trunk carries (itself included).
 const MAX_TRUNK_LOAD: u32 = 16;
+/// ...and on the classic planner (lean_onto_trunks).
+const CLASSIC_TRUNK_LOAD: u32 = 6;
 /// A trunk is at most this many times as wide as a single post (its width grows with √load).
 const MAX_TRUNK_SCALE: f64 = 2.5;
 /// A trunk with no tip of its own: where branches meet, down to the plate.
@@ -433,17 +435,22 @@ pub fn plan(
     }
     // a post the part pushed sideways leans only until it can drop straight (a knee), and posts
     // near each other merge into trunks
-    if support.max_support_angle_deg > 0.0 {
+    if support.perfect && support.max_support_angle_deg > 0.0 {
         bend_knees(&grid, cfg, support, &mut supports);
     }
     if support.tree_supports_enabled && support.max_support_angle_deg > 0.0 {
-        report.trees = grow_trees(&grid, support, &mut supports);
+        report.trees = if support.perfect { grow_trees(&grid, support, &mut supports) } else { lean_onto_trunks(&grid, support, &mut supports) };
     }
-    taper(support, &mut supports);
+    if support.perfect {
+        taper(support, &mut supports);
+    } else {
+        taper_classic(support, &mut supports);
+    }
     if support.brace_enabled {
         plan.braces = braces(&grid, support, &supports);
     }
-    report.slenderness = stiffen(&grid, support, &mut supports, &plan.braces);
+    // Perfect thickens slender posts; classic only measures them
+    report.slenderness = stiffen(&grid, support, &mut supports, &plan.braces, support.perfect);
     report.tips = supports.iter().filter(|s| s.role != COLUMN_ROLE).count();
     // what a peel of the biggest layer asks of the tips (Auto picks a profile by it)
     report.layer_areas_mm2 = grid.layers.iter().map(|l| l.count_on() as f64 * CELL_MM * CELL_MM).collect();
@@ -1056,6 +1063,87 @@ fn grow_trees(grid: &Grid, support: &SupportConfig, supports: &mut Vec<Support>)
     branches
 }
 
+/// Classic trees (Light / Normal / Heavy and Auto): lean posts onto nearby trunks. Returns how many became branches.
+fn lean_onto_trunks(grid: &Grid, support: &SupportConfig, supports: &mut [Support]) -> usize {
+    let tan_max = support.max_support_angle_deg.to_radians().tan();
+    let reach = support.max_base_reach_mm.min(support.support_spacing_mm * 3.0);
+    let r = support.post_radius_mm;
+    let clear = support.collision_clearance_mm;
+    let lh = grid.layer_h;
+    // highest joints first: they have the most room to lean
+    let mut order: Vec<usize> = (0..supports.len()).collect();
+    order.sort_by(|&a, &b| supports[b].joint[2].total_cmp(&supports[a].joint[2]));
+    let mut branches = 0;
+    for &i in &order {
+        if supports[i].kind != Kind::Bed || supports[i].load > 1 {
+            continue; // already a trunk, or not a free-standing post
+        }
+        let me = supports[i].clone();
+        let mut best: Option<(f64, usize, [f64; 3])> = None;
+        for (j, t) in supports.iter().enumerate() {
+            if j == i || t.kind != Kind::Bed || t.load >= CLASSIC_TRUNK_LOAD {
+                continue;
+            }
+            let dx = t.joint[0] - me.joint[0];
+            let dy = t.joint[1] - me.joint[1];
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > reach || d < 0.3 {
+                continue;
+            }
+            // join the trunk where the lean is at the maximum angle (or steeper)
+            let drop = d / tan_max;
+            let zj = me.joint[2] - drop;
+            if zj < t.base[2] + MIN_JUNCTION_HEIGHT_MM || zj > t.joint[2] - 2.0 * t.joint_radius {
+                continue;
+            }
+            let junction = on_post(t, zj);
+            // the trunk below the junction must be where we think, and the branch clear
+            let dd = ((junction[0] - me.joint[0]).powi(2) + (junction[1] - me.joint[1]).powi(2)).sqrt();
+            if dd > (me.joint[2] - zj) * tan_max * 1.05 {
+                continue;
+            }
+            if !grid.rod_clear(junction, me.joint, r, r, zj + lh, me.joint[2] - lh, clear) {
+                continue;
+            }
+            // the shortest branch wins
+            let len = (dd * dd + (me.joint[2] - zj).powi(2)).sqrt();
+            if best.map_or(true, |(bl, _, _)| len < bl) {
+                best = Some((len, j, junction));
+            }
+        }
+        if let Some((_, j, junction)) = best {
+            supports[i].kind = Kind::Tree;
+            supports[i].base = junction;
+            supports[j].load += supports[i].load;
+            branches += 1;
+        }
+    }
+    branches
+}
+
+/// Classic: posts thicken toward the plate, and with the branches they carry.
+fn taper_classic(support: &SupportConfig, supports: &mut [Support]) {
+    let r = support.post_radius_mm;
+    for s in supports.iter_mut() {
+        let carried = (s.load as f64).sqrt();
+        if s.role == THIN_ROLE {
+            s.base_radius = s.joint_radius * support.base_taper;
+            continue; // a thin post through a narrow slot stays thin
+        }
+        if s.kind != Kind::Model {
+            s.joint_radius = r; // a stand on the part keeps its own (thin when it is short)
+        }
+        s.base_radius = match s.kind {
+            Kind::Bed => r * support.base_taper * carried,
+            Kind::Tree => r,
+            Kind::Model => s.base_radius,
+        };
+        if s.tip_type == TipType::Cylinder {
+            s.tip_radius = s.tip_radius.max(s.joint_radius * 0.5);
+        }
+    }
+}
+
 /// Posts thicken toward the plate, and with the tips they carry (trunk_radius).
 fn taper(support: &SupportConfig, supports: &mut [Support]) {
     for s in supports.iter_mut() {
@@ -1082,7 +1170,7 @@ fn taper(support: &SupportConfig, supports: &mut [Support]) {
 /// that its longest unbraced stretch is at most SLENDERNESS times its width (where the part leaves
 /// it room); braces along it split it into shorter stretches. Returns the most slender post's
 /// stretch over width after that.
-fn stiffen(grid: &Grid, support: &SupportConfig, supports: &mut [Support], braces: &[Brace]) -> f64 {
+fn stiffen(grid: &Grid, support: &SupportConfig, supports: &mut [Support], braces: &[Brace], thicken: bool) -> f64 {
     let clear = support.collision_clearance_mm;
     let lh = grid.layer_h;
     let mut worst: f64 = 0.0;
@@ -1096,7 +1184,7 @@ fn stiffen(grid: &Grid, support: &SupportConfig, supports: &mut [Support], brace
         }
         let need = stretch / (2.0 * SLENDERNESS);
         let r = s.joint_radius;
-        if need > r {
+        if thicken && need > r {
             // as much of it as the part leaves room for
             let room = [1.0, 0.75, 0.5, 0.25].iter().map(|k| r + (need.min(MAX_STIFF_RADIUS_MM) - r) * k).find(|&nr| grid.rod_clear(s.base, s.joint, nr * support.base_taper.max(1.0), nr, s.base[2] + lh, s.joint[2] - lh, clear));
             if let Some(nr) = room.filter(|&nr| nr > r) {
@@ -1376,7 +1464,7 @@ mod overhang_tests {
     }
 
     fn light() -> SupportConfig {
-        crate::api::support_config(&serde_json::json!({ "support": { "minDensity": 4, "maxDensity": 16, "postDiameter": 0.42, "tipDiameter": 0.26, "tipLength": 0.65, "maxSupportAngle": 40, "maxBaseReach": 15, "overhangAngle": 42, "treeSupportsEnabled": true, "braceEnabled": false, "modelLift": 4 } })).unwrap()
+        crate::api::support_config(&serde_json::json!({ "support": { "minDensity": 4, "maxDensity": 16, "postDiameter": 0.42, "tipDiameter": 0.26, "tipLength": 0.65, "maxSupportAngle": 40, "maxBaseReach": 15, "overhangAngle": 42, "treeSupportsEnabled": true, "braceEnabled": false, "modelLift": 4, "perfect": true } })).unwrap()
     }
 
     #[test]
@@ -1396,6 +1484,19 @@ mod overhang_tests {
         assert!(on_plate.len() * 2 <= report.tips, "the tips share trunks: {} feet for {} tips", on_plate.len(), report.tips);
         assert!(most >= 4, "some trunks carry several tips");
         assert!(report.slenderness <= SLENDERNESS * 1.01 || report.slenderness < 200.0, "{}", report.slenderness);
+    }
+
+    #[test]
+    fn without_perfect_the_classic_planner_runs() {
+        let cfg = crate::api::profile("elegoo-jupiter-2-16k");
+        let support = SupportConfig { perfect: false, ..light() };
+        let prepared = crate::slicing::prepare_mesh(&strap(), &cfg, support.model_lift_mm, (0.0, 0.0), true).unwrap();
+        let (p, report) = plan(&prepared, &cfg, &support, &[], &|_| {}, &AtomicBool::new(false)).unwrap();
+        assert!(report.tips > 0);
+        assert_eq!(p.supports.iter().filter(|s| s.role == COLUMN_ROLE).count(), 0, "no Perfect trunks");
+        assert!(p.supports.iter().all(|s| s.load <= CLASSIC_TRUNK_LOAD + 2), "classic trunks stay light");
+        let post = support.post_radius_mm;
+        assert!(p.supports.iter().filter(|s| s.kind == Kind::Tree).all(|s| (s.joint_radius - post).abs() < 1e-9), "classic posts aren't thickened");
     }
 
     /// A binary STL of these triangles in a fresh temp file.
@@ -1459,6 +1560,27 @@ mod overhang_tests {
         assert_eq!(tried[0]["holds"], false);
         // the answer is the picked profile's plan
         assert_eq!(ball["supportCount"].as_u64().unwrap(), tried.last().unwrap()["tips"].as_u64().unwrap());
+    }
+
+    #[test]
+    fn a_perfect_plan_slices_with_the_tips_it_previewed() {
+        let path = stl_file("strap-perfect", &strap());
+        let out = std::env::temp_dir().join(format!("ezslicer-test-{}-perfect.ctb", std::process::id()));
+        let mut req = serde_json::json!({
+            "printer": { "resolutionX": 15120, "resolutionY": 6230, "sizeX": 302.4, "sizeY": 161.98, "sizeZ": 300, "layerHeight": 0.05 },
+            "models": [{ "inputPath": path.to_string_lossy(), "name": "strap" }],
+            "support": { "enabled": true, "minDensity": 4, "maxDensity": 16, "tipDiameter": 0.26, "postDiameter": 0.42, "maxSupportAngle": 40, "braceEnabled": false, "perfect": true },
+        });
+        let plan = crate::api::preview(&req, &|_| {}, &AtomicBool::new(false)).unwrap();
+        let tips = plan["supportCount"].as_u64().unwrap();
+        assert!(plan["supports"].as_array().unwrap().len() as u64 > tips, "it has trunks besides its tips");
+        req["previewPlan"] = serde_json::json!({ "supports": plan["supports"], "braces": plan["braces"] });
+        req["outputPath"] = serde_json::json!(out.to_string_lossy());
+        req["format"] = serde_json::json!("ctb");
+        let job = crate::api::slice(&req, &|_| {}, &AtomicBool::new(false)).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(job["supports"].as_u64().unwrap(), tips, "slice counts the tips, not the trunks: {job}");
     }
 
     fn block(x0: f64, y0: f64, size: f64) -> Mesh {

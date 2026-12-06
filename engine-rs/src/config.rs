@@ -283,6 +283,9 @@ pub struct SupportConfig {
     pub brace_interval_mm: f64,
     pub collision_clearance_mm: f64,
     pub tree_supports_enabled: bool,
+    /// Perfect supports (planner.rs): knees instead of long leaning posts, posts merging into trunks
+    /// again and again, slender posts thickened. Off: the classic planner (posts lean onto trunks).
+    pub perfect: bool,
     pub max_support_angle_deg: f64,
     pub max_base_reach_mm: f64,
     pub tree_stress_factor: f64,
@@ -342,6 +345,7 @@ impl Default for SupportConfig {
             brace_interval_mm: 0.0,
             collision_clearance_mm: 0.08,
             tree_supports_enabled: true,
+            perfect: false,
             max_support_angle_deg: 35.0,
             max_base_reach_mm: 20.0,
             tree_stress_factor: 8.0,

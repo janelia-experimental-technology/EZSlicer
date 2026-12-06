@@ -340,7 +340,7 @@ pub fn plan_from_preview(payload: &Value, cfg: &PrintConfig, support: &SupportCo
             base_radius: num(e, "baseRadius").unwrap_or(post * num(e, "trunkScale").unwrap_or(1.0)),
             kind: Kind::parse(e.get("kind").and_then(|v| v.as_str()).unwrap_or("bed")),
             // a trunk's tip is its joint (planner::column)
-            role: if joint == [x, y, z] && kind_of(e) == Kind::Bed { planner::COLUMN_ROLE } else { "previewed" },
+            role: if e.get("role").and_then(|v| v.as_str()) == Some(planner::COLUMN_ROLE) || (joint == [x, y, z] && kind_of(e) == Kind::Bed) { planner::COLUMN_ROLE } else { "previewed" },
             load: e.get("load").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
             tip_type: e.get("tipType").and_then(|v| v.as_str()).and_then(|s| TipType::parse(s).ok()).unwrap_or(support.tip_type),
             normal: [num(&n, "x").unwrap_or(0.0), num(&n, "y").unwrap_or(0.0), num(&n, "z").unwrap_or(-1.0)],
