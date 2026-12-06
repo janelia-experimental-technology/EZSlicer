@@ -27,6 +27,8 @@ use serde_json::{json, Value};
 
 /// Pad grid cell, mm.
 const CELL_MM: f64 = 0.1;
+/// The logo's planes keep this far from the rim's inside slope and from every foot, mm.
+const LOGO_CLEAR_MM: f64 = 0.3;
 /// The 3D view's grid: at least this fine, mm, and at most this many points.
 const VIEW_CELL_MM: f64 = 0.2;
 const VIEW_MAX_POINTS: usize = 1_500_000;
@@ -54,6 +56,13 @@ pub struct BasePlan {
     label: Vec<Vec<[f64; 2]>>,
     label_r: f64,
     label_depth: f64,
+    /// the jET logo's planes on the floor inside the rim (logo.rs): polygons in mm, and the height
+    /// of their top (they stand on the pad, from `thickness` up)
+    logo: Vec<Vec<[f64; 2]>>,
+    logo_top: f64,
+    /// per cell: may a plane cover it (false in the clear ring round each foot)
+    logo_ok: Vec<bool>,
+    logo_clear: Vec<[f64; 3]>,
 }
 
 impl BasePlan {
@@ -130,10 +139,12 @@ impl BasePlan {
         if dist.iter().all(|&d| d <= 0.0) {
             return None;
         }
-        let _ = cfg;
-        let mut plan = BasePlan { kind: support.bed_interface, thickness, rim_height, rim_width, slope, origin: (x0, y0), w, h, dist, label: Vec::new(), label_r: 0.0, label_depth: 0.0 };
+        let mut plan = BasePlan { kind: support.bed_interface, thickness, rim_height, rim_width, slope, origin: (x0, y0), w, h, dist, label: Vec::new(), label_r: 0.0, label_depth: 0.0, logo: Vec::new(), logo_top: 0.0, logo_ok: Vec::new(), logo_clear: Vec::new() };
         if rim_height > 0.0 && rim_width > 0.0 && support.skate_label_enabled && !support.skate_labels.is_empty() {
             plan.add_labels(&support.skate_labels, support.skate_label_depth_mm);
+        }
+        if skate && support.skate_logo_enabled && support.skate_logo_layers > 0 {
+            plan.add_logo(&feet, support.skate_logo_size_mm, thickness + support.skate_logo_layers as f64 * cfg.layer_height_mm);
         }
         Some(plan)
     }
@@ -179,6 +190,73 @@ impl BasePlan {
             self.label_r = r;
         }
         self.label_depth = if self.label.is_empty() { 0.0 } else { depth.max(0.05) };
+    }
+
+    /// The jET logo's planes in a staggered pattern on the floor (on the plate's own grid, so the
+    /// pattern lines up from plate to plate). A plane is kept when it lies on the floor whole, clear
+    /// of the rim's inside slope; around each foot the pattern leaves a clear ring (logo_ok).
+    fn add_logo(&mut self, feet: &[[f64; 3]], size: f64, top: f64) {
+        use super::logo;
+        // the floor is where the rim's inside slope has come down to the pad
+        let floor = (if self.rim_height > 0.0 { self.rim_width + (self.rim_height - self.thickness) } else { 0.0 } + LOGO_CLEAR_MM) as f32;
+        let (pitch_x, pitch_y) = (size * 1.4, size * 0.9);
+        let (x0, y0) = self.origin;
+        let (x1, y1) = (x0 + self.w as f64 * CELL_MM, y0 + self.h as f64 * CELL_MM);
+        let mut row = (y0 / pitch_y).floor() as i64;
+        while row as f64 * pitch_y <= y1 {
+            let cy = row as f64 * pitch_y;
+            let shift = if row.rem_euclid(2) == 1 { pitch_x * 0.5 } else { 0.0 };
+            let mut col = ((x0 - shift) / pitch_x).floor() as i64;
+            while col as f64 * pitch_x + shift <= x1 {
+                let cx = col as f64 * pitch_x + shift;
+                col += 1;
+                if self.dist_at(cx, cy) < floor {
+                    continue;
+                }
+                let polys = logo::plane_at(cx, cy, size);
+                if polys.iter().all(|p| logo::edge_points(p, 0.2).iter().all(|q| self.dist_at(q[0], q[1]) >= floor)) {
+                    self.logo.extend(polys);
+                }
+            }
+            row += 1;
+        }
+        if self.logo.is_empty() {
+            return;
+        }
+        // the cells the planes may cover: all but a ring round each foot
+        let mut ok = vec![true; self.w * self.h];
+        for f in feet {
+            let r = f[2] + LOGO_CLEAR_MM;
+            let (cx, cy) = ((f[0] - x0) / CELL_MM, (f[1] - y0) / CELL_MM);
+            let rc = r / CELL_MM + 1.0;
+            let (ya, yb) = (((cy - rc).floor().max(0.0)) as usize, ((cy + rc).ceil() as usize).min(self.h - 1));
+            let (xa, xb) = (((cx - rc).floor().max(0.0)) as usize, ((cx + rc).ceil() as usize).min(self.w - 1));
+            for y in ya..=yb {
+                for x in xa..=xb {
+                    if ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt() * CELL_MM <= r {
+                        ok[y * self.w + x] = false;
+                    }
+                }
+            }
+        }
+        self.logo_ok = ok;
+        self.logo_clear = feet.iter().map(|f| [f[0], f[1], f[2] + LOGO_CLEAR_MM]).collect();
+        self.logo_top = top;
+    }
+
+    /// May a plane cover the point (x, y) mm (not in a foot's clear ring)?
+    fn logo_ok_at(&self, x: f64, y: f64) -> bool {
+        let gx = ((x - self.origin.0) / CELL_MM).floor();
+        let gy = ((y - self.origin.1) / CELL_MM).floor();
+        if gx < 0.0 || gy < 0.0 || gx >= self.w as f64 || gy >= self.h as f64 {
+            return false;
+        }
+        self.logo_ok[gy as usize * self.w + gx as usize]
+    }
+
+    /// How many planes are on the floor (tests).
+    pub fn logo_count(&self) -> usize {
+        self.logo.len() / super::logo::PLANE.len()
     }
 
     /// The top of the base: the rim's top on a skate with a rim, else the pad's.
@@ -234,6 +312,12 @@ impl BasePlan {
                 }
             }
             return;
+        }
+        // the logo's planes, standing on the floor
+        if !self.logo.is_empty() && z > self.thickness && z <= self.logo_top {
+            for p in &self.logo {
+                fill_polygon(layer, cfg, p, |x, y| self.logo_ok_at(x, y));
+            }
         }
         let Some((outer, inner)) = self.band_at(z) else { return };
         let solid = |d: f32| d >= outer && d <= inner;
@@ -299,6 +383,12 @@ impl BasePlan {
                 "strokes": self.label.iter().map(|l| l.iter().map(|p| [round3(p[0]), round3(p[1])]).collect::<Vec<_>>()).collect::<Vec<_>>(),
                 "radius": round3(self.label_r), "z0": round3(self.top()), "z1": round3(self.top() + self.label_depth),
             }) },
+            "logo": if self.logo.is_empty() { Value::Null } else { json!({
+                "polygons": self.logo.iter().map(|l| l.iter().map(|p| [round3(p[0]), round3(p[1])]).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                "z0": round3(self.thickness), "z1": round3(self.logo_top),
+                // round each foot the planes leave a clear ring (x, y, radius)
+                "clear": self.logo_clear.iter().map(|c| [round3(c[0]), round3(c[1]), round3(c[2])]).collect::<Vec<_>>(),
+            }) },
         })
     }
 
@@ -356,6 +446,45 @@ impl BasePlan {
     /// Area of the outline, mm² (tests).
     pub fn area_mm2(&self) -> f64 {
         self.dist.iter().filter(|&&d| d > 0.0).count() as f64 * CELL_MM * CELL_MM
+    }
+}
+
+/// Every pixel whose middle is inside the polygon (even-odd) and where `ok` holds, mm.
+fn fill_polygon(layer: &mut Layer, cfg: &PrintConfig, poly: &[[f64; 2]], ok: impl Fn(f64, f64) -> bool) {
+    let (px, py) = (cfg.pixel_size_x_mm(), cfg.pixel_size_y_mm());
+    let (ya, yb) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let r0 = ((ya / py) - 0.5).ceil().max(0.0) as i64;
+    let r1 = (((yb / py) - 0.5).floor() as i64).min(layer.height as i64 - 1);
+    let n = poly.len();
+    let mut xs: Vec<f64> = Vec::new();
+    for row in r0..=r1 {
+        let y = (row as f64 + 0.5) * py;
+        xs.clear();
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            if (a[1] > y) != (b[1] > y) {
+                xs.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for pair in xs.chunks(2) {
+            if let [l, r] = pair {
+                let c0 = ((l / px) - 0.5).ceil().max(0.0) as i64;
+                let c1 = (((r / px) - 0.5).floor() as i64).min(layer.width as i64 - 1);
+                let mut start: Option<i64> = None;
+                for c in c0..=c1 + 1 {
+                    let on = c <= c1 && ok((c as f64 + 0.5) * px, y);
+                    match (on, start) {
+                        (true, None) => start = Some(c),
+                        (false, Some(s0)) => {
+                            layer.set_span(row, s0, c - 1);
+                            start = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -616,6 +745,41 @@ mod tests {
         // no names, or turned off: no label
         let plain = BasePlan::for_supports(&s, &cfg, &SupportConfig { skate_label_enabled: false, ..support.clone() }).unwrap();
         assert!(plain.json(0.6)["label"].is_null());
+    }
+
+    #[test]
+    fn the_jet_plane_pattern_stands_a_few_layers_on_the_skate_floor_clear_of_the_feet() {
+        let cfg = PrintConfig::default();
+        let support = SupportConfig { bed_interface: BedInterface::Skate, support_spacing_mm: 6.0, bed_interface_thickness_mm: 0.3, skate_rim_height_mm: 1.5, skate_label_enabled: false, ..Default::default() };
+        // a 5 x 5 grid of posts 5 mm apart: room for planes between them
+        let mut s = Vec::new();
+        for i in 0..5 {
+            for j in 0..5 {
+                s.push(post(20.0 + 5.0 * i as f64, 20.0 + 5.0 * j as f64));
+            }
+        }
+        let base = BasePlan::for_supports(&s, &cfg, &support).unwrap();
+        assert!(base.logo_count() >= 4, "{} planes", base.logo_count());
+        let lh = cfg.layer_height_mm;
+        let floor = layer_at(&base, &cfg, 0.3 - lh * 0.5).count_on();
+        let logo = layer_at(&base, &cfg, 0.3 + lh * 0.5).count_on();
+        let rim = layer_at(&base, &cfg, 0.3 + lh * 3.5).count_on();
+        assert!(logo > rim + 100, "the planes stand on the floor: {logo} px with them, {rim} without");
+        assert!(floor > logo, "and only on the floor");
+        assert_eq!(base.json(0.6)["logo"]["z1"].as_f64().unwrap(), ((0.3 + 3.0 * lh) * 1000.0).round() / 1000.0, "three layers high");
+        // no plane pixel within a foot's clear ring
+        let l = layer_at(&base, &cfg, 0.3 + lh * 0.5);
+        for f in &s {
+            for k in 0..36 {
+                let a = k as f64 * std::f64::consts::TAU / 36.0;
+                let r = f.base_radius + 0.2;
+                assert!(!on(&l, &cfg, f.base[0] + r * a.cos(), f.base[1] + r * a.sin()), "a plane runs into the foot at {:?}", f.base);
+            }
+        }
+        let plain = BasePlan::for_supports(&s, &cfg, &SupportConfig { skate_logo_enabled: false, ..support.clone() }).unwrap();
+        assert_eq!(plain.logo_count(), 0);
+        assert!(plain.json(0.6)["logo"].is_null());
+        assert!(layer_at(&plain, &cfg, 0.3 + lh * 0.5).count_on() + 100 < logo, "off: just the rim above the floor");
     }
 
 }

@@ -61,6 +61,12 @@ The Rust engine plans supports its own way (`engine-rs/src/supports/`):
   are a stroke font, most of the rim's width tall; several parts on one skate are listed with
   ` / `. `skateLabel: false` turns it off. The preview's `raft.label` has `strokes` (polylines, mm),
   `radius`, `z0` and `z1`.
+- **jET planes on the skate** (0.6.8+): the jET logo's paper plane, raised `skateLogoLayers` layers
+  (default 3) on the skate's floor inside the rim, in a staggered pattern on the plate's own grid,
+  each plane `skateLogoSize` mm wide (default 5). A plane is kept where it lies on the floor whole,
+  0.3 mm clear of the rim's inside slope, and the pattern leaves a 0.3 mm clear ring round every
+  foot. `skateLogo: false` turns it off. The preview's `raft.logo` has `polygons` (mm), `z0` (the
+  floor), `z1` and `clear` (`[x, y, radius]` rings).
 - **Tips:** each tip stands perpendicular to the surface it holds (up to 80° from straight down).
   Where the surface turns within twice the tip's width, a thinner tip (60%) along the normal;
   rougher than that, a thin tip along the area's average normal. Each support's `tipRadius` says
