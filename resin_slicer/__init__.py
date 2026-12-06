@@ -1,6 +1,6 @@
 """Dependency-light MSLA resin slicer."""
 
-__version__ = "0.6.6"
+__version__ = "0.6.7"
 
 from .config import PrintConfig, SupportConfig
 from .pipeline import SliceJob, slice_to_file
