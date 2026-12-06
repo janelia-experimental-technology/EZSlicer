@@ -276,6 +276,12 @@ pub struct SupportConfig {
     pub skate_label_depth_mm: f64,
     /// the names to print, each with where its part's middle is (x, y mm): filled from the request's models
     pub skate_labels: Vec<(String, f64, f64)>,
+    /// Skate: the jET logo's paper plane, raised on the floor inside the rim in a staggered pattern
+    pub skate_logo_enabled: bool,
+    /// how wide each plane is, mm
+    pub skate_logo_size_mm: f64,
+    /// how many layers the planes stand above the floor
+    pub skate_logo_layers: u32,
     pub brace_enabled: bool,
     pub brace_radius_mm: f64,
     pub brace_height_mm: f64,
@@ -338,6 +344,9 @@ impl Default for SupportConfig {
             skate_label_enabled: true,
             skate_label_depth_mm: 0.3,
             skate_labels: Vec::new(),
+            skate_logo_enabled: true,
+            skate_logo_size_mm: 5.0,
+            skate_logo_layers: 3,
             brace_enabled: true,
             brace_radius_mm: 0.18,
             brace_height_mm: 3.0,

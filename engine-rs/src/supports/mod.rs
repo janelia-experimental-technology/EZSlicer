@@ -12,6 +12,7 @@
 
 pub mod base;
 pub mod label;
+pub mod logo;
 pub mod planner;
 
 use crate::config::{BedInterface, PrintConfig, SupportConfig, TipType};
