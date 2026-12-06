@@ -1562,6 +1562,27 @@ mod overhang_tests {
         assert_eq!(ball["supportCount"].as_u64().unwrap(), tried.last().unwrap()["tips"].as_u64().unwrap());
     }
 
+    #[test]
+    fn a_perfect_plan_slices_with_the_tips_it_previewed() {
+        let path = stl_file("strap-perfect", &strap());
+        let out = std::env::temp_dir().join(format!("ezslicer-test-{}-perfect.ctb", std::process::id()));
+        let mut req = serde_json::json!({
+            "printer": { "resolutionX": 15120, "resolutionY": 6230, "sizeX": 302.4, "sizeY": 161.98, "sizeZ": 300, "layerHeight": 0.05 },
+            "models": [{ "inputPath": path.to_string_lossy(), "name": "strap" }],
+            "support": { "enabled": true, "minDensity": 4, "maxDensity": 16, "tipDiameter": 0.26, "postDiameter": 0.42, "maxSupportAngle": 40, "braceEnabled": false, "perfect": true },
+        });
+        let plan = crate::api::preview(&req, &|_| {}, &AtomicBool::new(false)).unwrap();
+        let tips = plan["supportCount"].as_u64().unwrap();
+        assert!(plan["supports"].as_array().unwrap().len() as u64 > tips, "it has trunks besides its tips");
+        req["previewPlan"] = serde_json::json!({ "supports": plan["supports"], "braces": plan["braces"] });
+        req["outputPath"] = serde_json::json!(out.to_string_lossy());
+        req["format"] = serde_json::json!("ctb");
+        let job = crate::api::slice(&req, &|_| {}, &AtomicBool::new(false)).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(job["supports"].as_u64().unwrap(), tips, "slice counts the tips, not the trunks: {job}");
+    }
+
     fn block(x0: f64, y0: f64, size: f64) -> Mesh {
         let (x1, y1, z1) = (x0 + size, y0 + size, size);
         let v = [[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];

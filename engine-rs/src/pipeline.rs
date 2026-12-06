@@ -313,7 +313,7 @@ pub fn slice(
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(output, bytes)?;
-    Ok(SliceOutput { layers: n, supports: p.plan.supports.len(), material_ml: material_mm3 / 1000.0, print_seconds: cfg.estimate_print_seconds(n) })
+    Ok(SliceOutput { layers: n, supports: p.plan.tip_count(), material_ml: material_mm3 / 1000.0, print_seconds: cfg.estimate_print_seconds(n) })
 }
 
 /// "YYYY-MM-DD HH:MM:SS" (UTC) for the GOO header.
