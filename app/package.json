@@ -1,0 +1,26 @@
+{
+  "name": "ezslicer-app",
+  "productName": "EZSlicer",
+  "version": "0.1.0",
+  "description": "EZSlicer’s desktop window: jET Hangar’s resin slicer (the team’s resins, support profiles and resin printers) on EZSlicer’s engine, without jET Hangar.",
+  "author": "jET (Janelia Experimental Technology)",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.js\" \"tests/hangar/*.test.js\"",
+    "smoke": "electron . --smoke",
+    "package": "node tools/package.mjs",
+    "sync-hangar": "node tools/sync-hangar.mjs --from ../../jETHangar"
+  },
+  "dependencies": {
+    "fflate": "0.8.3",
+    "occt-import-js": "0.0.23",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "18.3.6",
+    "electron": "45.3.1"
+  }
+}

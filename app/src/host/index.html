@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; media-src 'self' blob:; font-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>EZSlicer</title>
+    <link rel="icon" href="/assets/app/favicon.ico" />
+    <!-- jET Hangar's styles for 3D Print and its resin slicer (src/hangar, copied by tools/sync-hangar.mjs) -->
+    <link rel="stylesheet" href="/styles/theme.css" />
+    <link rel="stylesheet" href="/styles/app.css" />
+    <link rel="stylesheet" href="/styles/modules.css" />
+    <link rel="stylesheet" href="/styles/slicer.css" />
+    <link rel="stylesheet" href="/styles/printers.css" />
+    <link rel="stylesheet" href="/styles/queue.css" />
+    <link rel="stylesheet" href="/styles/resin.css" />
+    <link rel="stylesheet" href="/styles/settings.css" />
+    <link rel="stylesheet" href="/styles/windows.css" />
+    <link rel="stylesheet" href="/host/shell.css" />
+    <script src="/js/theme-boot.js"></script>
+    <script type="module" src="/host/shell.js"></script>
+  </head>
+  <body>
+    <!-- Hangar's window, as when 3D Print is torn off into a window of its own (solo-window) -->
+    <div class="app" id="app">
+      <header class="titlebar">
+        <button class="brand" id="brand" type="button" title="EZSlicer">
+          <img class="brand-logo ezslicer-mark" src="/assets/app/favicon.ico" alt="" />
+          <span class="ezslicer-name">EZSlicer</span>
+        </button>
+        <div class="solo-title" id="soloTitle"></div>
+        <div class="titlebar-actions">
+          <button class="icon-btn" id="themeBtn" type="button"></button>
+          <button class="icon-btn" id="soundBtn" type="button"></button>
+          <button class="icon-btn" id="settingsBtn" type="button" title="Settings"></button>
+        </div>
+        <div class="caption-space" aria-hidden="true"></div>
+      </header>
+      <nav class="rail" id="rail" aria-label="Sections"></nav>
+      <main class="stage" id="stage"></main>
+    </div>
+    <div class="drop-overlay" id="dropOverlay" hidden>
+      <div class="drop-card">
+        <div class="drop-plane" aria-hidden="true"></div>
+        <h2>Drop it on the plate</h2>
+        <div class="drop-routes"><span><b>STL · 3MF · OBJ · STEP</b> to the resin slicer</span></div>
+      </div>
+    </div>
+  </body>
+</html>

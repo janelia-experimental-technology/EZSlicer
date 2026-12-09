@@ -1,0 +1,284 @@
+/* The team's printers, live (components/printer-board.js, print-queue.js): full cards in
+   3D Print › Printers, a compact strip on Home and the Start tab. */
+
+.tone-run { --tone: var(--c-print); }
+.tone-ok { --tone: var(--success); }
+.tone-warn { --tone: var(--warning); }
+.tone-bad { --tone: var(--danger); }
+.tone-idle { --tone: var(--muted); }
+.tone-off { --tone: var(--faint); }
+/* resin printers (Elegoo) wear the resin slicer's violet instead of the print orange */
+.pcard.resin, .pmini.resin { --c-print: var(--c-resin); }
+
+/* state pill */
+.pstate { --st: var(--muted); display: inline-flex; flex: none; align-items: center; gap: 7px; height: 26px; padding: 0 11px; border-radius: 99px; background: color-mix(in srgb, var(--st) 14%, transparent); color: color-mix(in srgb, var(--st) 78%, var(--text)); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.pstate.run { --st: var(--c-print); }
+.pstate.ok { --st: var(--success); }
+.pstate.warn { --st: var(--warning); }
+.pstate.bad { --st: var(--danger); }
+.pstate.off { --st: var(--faint); color: var(--muted); }
+.pstate-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--st, var(--muted)); }
+.pstate.run .pstate-dot { color: var(--st); animation: pulse 1.4s infinite; }
+.pstate-dot.spin { width: 14px; height: 14px; border: 2px solid var(--border-2); border-top-color: var(--c-print); background: none; animation: pspin 0.8s linear infinite; }
+@keyframes pspin { to { transform: rotate(360deg); } }
+
+/* ---- the board: a block per printer, side by side when there's room ---- */
+.pboard-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.pboard-bar .section-title { flex: 1; margin: 0; }
+.pboard-count { margin-left: 4px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.pboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); align-items: start; gap: 18px; margin-bottom: 30px; }
+/* FDM printers, then resin printers, each under its own heading */
+.pboards { display: grid; gap: 24px; margin-bottom: 30px; }
+.pboards .pboard { margin-bottom: 0; }
+.pgroup { display: grid; gap: 12px; }
+.pgroup-head { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-2); font-size: 13px; font-weight: 750; letter-spacing: 0.02em; }
+.pgroup-head .ico { width: 15px; height: 15px; color: var(--c-print); }
+.pgroup-resin .pgroup-head .ico { color: var(--c-resin); }
+.pgroup-count { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.btn.busy .ico, .icon-btn.busy .ico, .pcard-refresh.busy .ico { animation: pspin 0.9s linear infinite; }
+
+/* (the colour comes from its tone-* class) */
+.pcard { position: relative; display: grid; overflow: hidden; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow-1); container-type: inline-size; animation: card-in 0.4s both; animation-delay: calc(var(--i, 0) * 70ms); }
+.pcard.no-anim { animation: none; }
+.pcard::before { content: ''; position: absolute; z-index: 1; inset: 0 0 auto; height: 3px; background: var(--tone); opacity: 0.9; }
+/* the state's colour, softly, behind the top of the block */
+.pcard::after { content: ''; position: absolute; inset: 0 0 auto; height: 180px; background: radial-gradient(120% 100% at 0% 0%, color-mix(in srgb, var(--tone) 11%, transparent), transparent 70%); pointer-events: none; }
+.pcard > * { position: relative; z-index: 1; min-width: 0; }
+.pcard-head { display: flex; align-items: center; gap: 12px; padding: 18px 18px 16px; }
+.pcard-badge { display: grid; flex: none; place-items: center; min-width: 48px; height: 48px; padding: 0 9px; border-radius: 14px; background: color-mix(in srgb, var(--c-print) 14%, transparent); color: var(--c-print); font-size: 14px; font-weight: 800; letter-spacing: 0.02em; }
+.pcard-badge .ico { width: 22px; height: 22px; }
+/* each printer's drawing (ui/printer-icons.js), with its short name under it */
+.pcard-badge { grid-auto-flow: row; align-content: center; gap: 0; min-width: 56px; height: 56px; }
+.pcard-badge .printer-ico { display: block; width: 32px; height: 32px; }
+.pcard-badge-name { margin-top: -1px; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; }
+.pmini-thumb.none .printer-ico { display: block; width: 30px; height: 30px; }
+.printer-ico-wrap { display: inline-grid; place-items: center; line-height: 0; }
+.pcard-title { flex: 1; min-width: 0; }
+.pcard-title h3 { overflow: hidden; font-size: 16.5px; text-overflow: ellipsis; white-space: nowrap; }
+.pcard-sub { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.pcard > section, .pcard > .pcard-problem { padding: 16px 18px 18px; border-top: 1px solid var(--border); }
+.pcard-h { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: 0.07em; text-transform: uppercase; }
+.pcard-h .ico { width: 13px; height: 13px; }
+@container (max-width: 470px) {
+  .pcard-refresh { width: 30px; padding: 0; justify-content: center; font-size: 0; }
+  .pcard-refresh .ico { margin: 0; }
+}
+
+/* what it's printing */
+.pjob { display: grid; align-content: start; gap: 16px; }
+.pjob-top { display: flex; align-items: center; gap: 16px; }
+.pjob-thumb { flex: none; width: 112px; height: 112px; padding: 6px; border: 1px solid var(--border); border-radius: 16px; background: radial-gradient(circle at 50% 40%, var(--surface-3), var(--surface-2) 70%); object-fit: contain; }
+.pjob-thumb.none { display: grid; place-items: center; padding: 0; color: var(--faint); }
+.pjob-thumb.none .ico { width: 34px; height: 34px; }
+.pjob-thumb.none.bad { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); color: var(--danger); }
+.pjob-thumb.loading { background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+.pjob-what { display: grid; gap: 6px; min-width: 0; }
+.pjob-what h4 { overflow: hidden; font-size: 19px; font-weight: 750; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
+.pjob.idle .pjob-what h4 { color: var(--text-2); font-size: 15px; letter-spacing: 0; }
+.pjob.idle .pjob-thumb { width: 60px; height: 60px; border-radius: 14px; }
+.pjob.idle .pjob-thumb .ico { width: 24px; height: 24px; }
+.pjob-sub { color: var(--muted); font-size: 12.5px; }
+.pjob-next { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12.5px; }
+.pjob-next .ico { flex: none; width: 13px; height: 13px; }
+.pjob-next b { overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.pjob-fils { display: flex; flex-wrap: wrap; gap: 6px; }
+.pjob-fil { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 6px; border-radius: 99px; background: var(--surface-2); color: var(--text-2); font-size: 12px; font-weight: 650; }
+.pjob-fil .swatch { width: 12px; height: 12px; }
+.pjob-fil i { color: var(--faint); font-style: normal; font-weight: 500; }
+
+/* the progress bar */
+.pprog { display: grid; gap: 10px; padding: 14px 16px 12px; border: 1px solid color-mix(in srgb, var(--tone) 24%, var(--border)); border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--tone) 8%, var(--surface-2)), var(--surface-2)); }
+.pprog-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.pprog-pct { color: var(--text); font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 0.9; letter-spacing: -0.035em; }
+.pprog-pct small { margin-left: 2px; color: var(--muted); font-size: 20px; font-weight: 700; letter-spacing: 0; }
+.pprog-time { display: grid; justify-items: end; gap: 3px; text-align: right; }
+.pprog-time b { font-size: 15px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.pprog-time span { color: var(--muted); font-size: 12px; }
+.pprog-bar { position: relative; height: 18px; overflow: hidden; border-radius: 99px; background: var(--surface-3); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.28); }
+.pprog-fill { position: absolute; inset: 0 auto 0 0; min-width: 18px; overflow: hidden; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 55%, #ffd28a), var(--tone)); box-shadow: 0 0 16px color-mix(in srgb, var(--tone) 55%, transparent); transition: width 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); }
+/* stripes that move while it prints, and a glowing leading edge */
+.tone-run .pprog-fill::before { content: ''; position: absolute; inset: 0; background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.17) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, 0.17) 50%, rgba(255, 255, 255, 0.17) 75%, transparent 75%); background-size: 24px 24px; animation: pprog-run 1s linear infinite; }
+.pprog-fill::after { content: ''; position: absolute; top: 4px; right: 4px; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 2px rgba(255, 255, 255, 0.7); }
+.tone-run .pprog-fill::after { animation: pprog-beat 1.6s ease-in-out infinite; }
+.pprog.done .pprog-fill::after, .pprog.paused .pprog-fill::after { display: none; }
+@keyframes pprog-run { from { background-position: 0 0; } to { background-position: 24px 0; } }
+@keyframes pprog-beat { 50% { opacity: 0.5; transform: scale(0.75); } }
+.pprog-foot { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+.pprog-foot b { color: var(--text-2); font-variant-numeric: tabular-nums; }
+:root.reduce-motion .pprog-fill::before, :root.reduce-motion .pprog-fill::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .pprog-fill::before, .pprog-fill::after { animation: none !important; }
+}
+/* the thin bars in the rows on Home and the Start tab */
+.pbar { position: relative; height: 6px; overflow: hidden; border-radius: 99px; background: var(--surface-3); }
+.pbar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--tone, var(--c-print)) 55%, #ffd28a), var(--tone, var(--c-print))); box-shadow: 0 0 8px color-mix(in srgb, var(--tone, var(--c-print)) 50%, transparent); transition: width 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.pbar.thin { height: 6px; }
+
+.ptemps { display: flex; flex-wrap: wrap; gap: 6px; }
+.ptemp { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 12px; }
+.ptemp b { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ptemp .ico { width: 13px; height: 13px; }
+
+/* nozzles and the AMS feeding them, under the job */
+.pfil { display: grid; align-content: start; gap: 12px; }
+.pfil.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (max-width: 600px) {
+  .pfil.two { grid-template-columns: minmax(0, 1fr); }
+}
+.pnoz { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 11px; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
+.pnoz.active { border-color: color-mix(in srgb, var(--c-print) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-print) 10%, transparent); }
+.pnoz-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.pnoz-name { min-width: 0; }
+.pnoz-head h5 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13.5px; font-weight: 750; }
+.pnoz-badge { height: 18px; padding: 0 7px; border-radius: 99px; background: var(--c-print); color: var(--surface); font-size: 10px; font-weight: 800; line-height: 18px; letter-spacing: 0.05em; text-transform: uppercase; }
+.pnoz-sub { margin-top: 2px; color: var(--faint); font-size: 11.5px; }
+/* the printer reports another size than Hangar slices for (printer-board.js sizeNote) */
+.pnoz-note { display: flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--warning); font-size: 11.5px; font-weight: 650; }
+.pnoz-note .ico { width: 13px; height: 13px; flex: none; }
+.pnoz-temp { color: var(--text-2); font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pnoz-temp.hot { color: color-mix(in srgb, var(--c-print) 85%, var(--text)); }
+.pnoz-loaded { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 10px; overflow: hidden; border-radius: 9px; background: var(--surface); font-size: 12.5px; white-space: nowrap; }
+.pnoz-loaded b { overflow: hidden; font-weight: 700; text-overflow: ellipsis; }
+.pnoz .ams-head b, .ams-side .ams-head b { color: var(--text); }
+.pams { display: grid; gap: 6px; min-width: 0; }
+.pams-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.pams-sep { width: 1px; margin: 6px 1px; background: var(--border-2); }
+.pcard .spool { width: 50px; }
+
+/* ---- the simple view (the switch on the page): the details (.pd) go, the short versions (.ps) show ---- */
+.pcard.simple .pd, .pcard:not(.simple) .ps { display: none !important; }
+.pview { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12.5px; font-weight: 650; cursor: pointer; user-select: none; }
+.pview .switch[disabled] { opacity: 0.75; }
+.pcard.simple .pcard-head { padding-bottom: 14px; }
+.pcard.simple .pcard-refresh { width: 30px; padding: 0; justify-content: center; }
+.pcard.simple .pjob { gap: 12px; }
+.pcard.simple .pjob-thumb { width: 84px; height: 84px; border-radius: 14px; }
+.pcard.simple .pjob-what h4 { font-size: 17px; }
+.pcard.simple .pprog { gap: 8px; padding: 0; border: 0; background: none; }
+.pcard.simple .pprog-pct { font-size: 30px; }
+.pcard.simple .pprog-pct small { font-size: 16px; }
+.pcard.simple .pprog-bar { height: 12px; }
+.pcard.simple .pprog-fill { min-width: 12px; }
+.pcard.simple .pprog-fill::after { top: 2px; right: 2px; width: 8px; height: 8px; }
+/* the nozzles, one line each: what's loaded and a dot per spool */
+.pcard > .pfil-simple { display: grid; gap: 8px; padding-top: 14px; padding-bottom: 14px; }
+.pfs { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 13px; }
+.pfs-side { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: var(--surface-3); color: var(--muted); font-size: 11px; font-weight: 800; }
+.pfs.active .pfs-side { background: var(--c-print); color: var(--surface); }
+.pfs-side .ico { width: 12px; height: 12px; }
+.pfs-name { flex: 1; min-width: 0; overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.pfs-name.faint { font-weight: 500; }
+.pfs-dots { display: flex; flex: none; gap: 5px; }
+.pfs-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--spool); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--border-2); }
+.pfs-dot.void { border: 1.5px dashed var(--border-2); background: none; box-shadow: none; }
+.pfs-dot.on { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 2px var(--c-print); }
+/* the queue in one line */
+.pcard > .pq-simple { display: flex; align-items: center; gap: 9px; padding-top: 10px; padding-bottom: 10px; color: var(--muted); font-size: 12.5px; }
+.pq-simple > .ico { flex: none; width: 14px; height: 14px; }
+.pq-simple-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pq-simple-text b { color: var(--text-2); }
+/* the wind that blows the details away */
+.pcard > .pgust { position: absolute; z-index: 3; left: 0; height: 2px; border-radius: 99px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 50%, transparent), transparent); pointer-events: none; }
+
+/* the AMS view elsewhere (slicer, send dialog) on a two-nozzle printer */
+.ams-sides { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ams-side { display: grid; align-content: start; gap: 8px; }
+.ams-side-head { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* the queue */
+.pq { display: grid; align-content: start; gap: 10px; }
+.pq-head { display: flex; align-items: center; gap: 8px; }
+.pq-head h4 { display: flex; flex: 1; align-items: center; gap: 7px; margin: 0; font-size: 13.5px; font-weight: 750; }
+.pq-head h4 .ico { width: 15px; height: 15px; color: var(--muted); }
+.pq-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--surface-3); color: var(--text-2); font-size: 11.5px; line-height: 20px; text-align: center; }
+.pq-total { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.pq-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pq-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 6px 8px 10px; border: 1px solid var(--border); border-radius: 11px; background: color-mix(in srgb, var(--surface-2) 60%, transparent); animation: row-in 0.25s both; }
+.pq-row:first-child { border-color: color-mix(in srgb, var(--c-print) 35%, var(--border)); }
+.pq-n { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: var(--surface-3); color: var(--muted); font-size: 11.5px; font-weight: 800; }
+.pq-row:first-child .pq-n { background: color-mix(in srgb, var(--c-print) 20%, transparent); color: var(--c-print); }
+.pq-main { display: grid; gap: 2px; min-width: 0; }
+.pq-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pq-name b { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.pq-colors { display: inline-flex; flex: none; gap: 2px; }
+.pq-colors .swatch { width: 11px; height: 11px; }
+.pq-meta { overflow: hidden; color: var(--faint); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.pq-note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.pq-actions { display: flex; align-items: center; gap: 1px; }
+.pq-actions .btn { margin-right: 4px; }
+.pq-actions .icon-btn[disabled] { opacity: 0.3; }
+.pq-x:hover { color: var(--danger); }
+.pq-empty { padding: 14px; border: 1px dashed var(--border-2); border-radius: 11px; color: var(--faint); font-size: 12.5px; text-align: center; }
+.pq-form { display: grid; gap: 14px; }
+.pq-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.pq-pick { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 10px 12px; border: 1px solid var(--border-2); border-radius: 11px; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pq-pick .ico { grid-row: span 2; width: 20px; height: 20px; color: var(--muted); }
+.pq-pick b { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.pq-pick span { color: var(--faint); font-size: 11.5px; }
+.pq-pick.on { border-color: var(--c-print); background: color-mix(in srgb, var(--c-print) 10%, var(--surface-2)); }
+.pq-pick.on .ico { color: var(--c-print); }
+/* File name in Send (both slicers): the name, then the printer's extension (slicer/file-name.js) */
+.fname { display: flex; align-items: center; gap: 6px; }
+.fname .input { flex: 1; min-width: 0; }
+.fname-ext { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.pq-time { display: flex; align-items: center; gap: 6px; }
+.pq-time .input { width: 80px; }
+.pq-time span { color: var(--muted); font-size: 12.5px; }
+.pq-sliced { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 11px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; }
+.pq-sliced-pic { flex: none; width: 48px; height: 48px; padding: 3px; border-radius: 8px; background: var(--surface-3); }
+
+/* ---- plate pictures (ui/part-pic.js): a high-contrast outline traced around the parts themselves,
+   light on the dark theme and dark on the light one, so a black part shows on a dark tile ---- */
+:root, :root[data-theme="dark"] { --part-line: rgba(255, 255, 255, 0.95); --part-halo: rgba(255, 255, 255, 0.28); }
+:root[data-theme="light"] { --part-line: rgba(8, 14, 30, 0.9); --part-halo: rgba(8, 14, 30, 0.16); }
+.part-tile { --part-w: 1.5px; display: grid; place-items: center; overflow: hidden; }
+.pmini-thumb.part-tile, .pq-sliced-pic.part-tile { --part-w: 1px; }
+.part-pic { display: block; width: 100%; height: 100%; object-fit: contain;
+  filter: drop-shadow(var(--part-w) 0 0 var(--part-line)) drop-shadow(calc(var(--part-w) * -1) 0 0 var(--part-line))
+    drop-shadow(0 var(--part-w) 0 var(--part-line)) drop-shadow(0 calc(var(--part-w) * -1) 0 var(--part-line))
+    drop-shadow(0 0 5px var(--part-halo)); }
+
+/* when it can't show the printer */
+.pcard-problem { display: flex; align-items: center; gap: 14px; padding: 18px; }
+.pcard-problem > .ico { flex: none; width: 22px; height: 22px; color: var(--muted); }
+.pcard-problem.warn > .ico { color: var(--warning); }
+.pcard-problem > div { flex: 1; min-width: 0; }
+.pcard-problem b { font-size: 14px; }
+.pcard-problem p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+.pcard-problem.quiet { color: var(--muted); }
+
+/* the ⋯ menu */
+.pmenu { display: grid; gap: 2px; }
+.pmenu-item { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.pmenu-item:hover { background: var(--surface-2); }
+.pmenu-item .ico { width: 15px; height: 15px; color: var(--muted); }
+.pmenu-item.danger, .pmenu-item.danger .ico { color: var(--danger); }
+
+/* spools: what's feeding a nozzle right now, and how much is left */
+.spool.feeding { border-color: var(--c-print); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-print) 30%, transparent); }
+.spool-meter { width: 70%; height: 3px; overflow: hidden; border-radius: 99px; background: var(--surface-3); }
+.spool-meter i { display: block; height: 100%; border-radius: inherit; background: var(--muted); }
+.spool-meter.low i { background: var(--warning); }
+
+/* ---- compact strip ---- */
+.pstrip { display: grid; gap: 8px; }
+.pmini { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 9px 12px 9px 9px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
+.pmini:hover { border-color: color-mix(in srgb, var(--c-print) 45%, var(--border)); transform: translateY(-1px); }
+.pmini-thumb { width: 46px; height: 46px; padding: 3px; border-radius: 10px; background: var(--surface-3); }
+.pmini-thumb.none { display: grid; place-items: center; background: color-mix(in srgb, var(--c-print) 12%, transparent); color: var(--c-print); font-size: 12px; font-weight: 800; }
+.pmini-thumb.none .ico { width: 20px; height: 20px; }
+.pmini-main { display: grid; gap: 4px; min-width: 0; }
+.pmini-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pmini-top b { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.pmini .pstate { height: 20px; padding: 0 8px; font-size: 11px; }
+.pmini-job { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.pmini-side { display: grid; justify-items: end; gap: 3px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.pmini-side b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.pmini-noz { display: flex; gap: 4px; }
+.pmini-dot { --spool: transparent; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--spool); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--border-2); color: #fff; font-size: 9px; font-weight: 800; text-shadow: 0 0 2px rgba(0, 0, 0, 0.9); }
+.pmini-dot.on { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 2px var(--c-print); }
+
+.home-printers h3 .icon-btn { margin-left: auto; }
+.print-home-printers { margin-top: 18px; }
+.print-home-printers h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--text-2); font-size: 13px; }
+.print-home-printers h3 .ico { width: 15px; height: 15px; }

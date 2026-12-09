@@ -1,0 +1,178 @@
+/* Sections in windows of their own (core/windows.js, ui/tear-off.js) and Google Workspace
+   (modules/workspace.js). */
+:root,
+:root[data-theme="dark"] { --c-workspace: #8ab4f8; --c-requests: #6fd6b3; --c-time: #f0b35a; }
+:root[data-theme="light"] { --c-workspace: #1a5fc7; --c-requests: #0f7c63; --c-time: #a8650c; }
+.rq .ws-tab.active { cursor: default; background: color-mix(in srgb, var(--c-requests) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-requests) 35%, transparent); }
+.rq .ws-tab.active .ico { color: var(--c-requests); }
+.tm .ws-tab.active { cursor: default; background: color-mix(in srgb, var(--c-time) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-time) 35%, transparent); }
+.tm .ws-tab.active .ico { color: var(--c-time); }
+.tm .ws-progress { background-image: linear-gradient(90deg, transparent, var(--c-time), transparent); }
+/* My apps (modules/my-app.js): the app's own color (app.json "color"), else Hangar's accent */
+.my-app .ws-tab.active { cursor: default; background: color-mix(in srgb, var(--my-app) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--my-app) 35%, transparent); }
+.my-app .ws-tab.active .ico { color: var(--my-app); }
+.my-app .ws-progress { background-image: linear-gradient(90deg, transparent, var(--my-app), transparent); }
+.rq .ws-progress { background-image: linear-gradient(90deg, transparent, var(--c-requests), transparent); }
+
+/* ---- dragging a tab out ------------------------------------------------------------------- */
+.tearable { touch-action: none; user-select: none; -webkit-user-drag: none; }
+html.tearing, html.tearing * { cursor: grabbing !important; }
+.tear-source { opacity: 0.55; }
+.tear-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 14px 40px -12px rgb(0 0 0 / 0.55);
+  font-size: 12.5px;
+  pointer-events: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.tear-ghost .ico { width: 18px; height: 18px; flex: none; }
+.tear-ghost .tear-hint { color: var(--muted); font-size: 11.5px; }
+html.tearing-out .tear-ghost { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 14px 40px -12px rgb(0 0 0 / 0.55); }
+html.tearing-out .tear-ghost .tear-hint::after { content: ' — let go'; color: var(--accent); }
+html.tearing body::after {
+  /* the window's edge lights up: past it, the tab opens on its own */
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9590;
+  border: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+/* a section open in windows of its own: a small marker on its rail button */
+.rail-btn.has-windows .rail-icon::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  bottom: 22px;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  border: 2px solid var(--accent-sec);
+  background: var(--titlebar);
+}
+.rail-btn.torn-out { color: var(--faint); }
+.rail-btn.torn-out .rail-icon { opacity: 0.6; }
+.rail-badge.count { background: var(--accent-sec); color: var(--on-accent); box-shadow: 0 0 0 2px var(--titlebar); }
+
+/* ---- the main window's stand-in for a section that's out in its own window ------------------- */
+.torn-view { display: grid; place-items: center; }
+.torn-view[hidden] { display: none; }
+.torn-card { display: grid; justify-items: center; gap: 10px; max-width: 480px; text-align: center; }
+.torn-card h2 { margin: 6px 0 0; font-size: 20px; }
+.torn-card p { margin: 0; color: var(--muted); }
+.torn-icon {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 22px;
+  color: var(--sec);
+  background: color-mix(in srgb, var(--sec) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sec) 35%, transparent);
+}
+.torn-icon .ico { width: 32px; height: 32px; }
+.torn-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* ---- a torn-off section's window: no rail, the section's name in the title bar --------------- */
+:root.solo-window .app { grid-template-columns: 1fr; }
+:root.solo-window .rail { display: none; }
+:root.solo-window .brand-name { display: none; }
+.solo-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text);
+}
+.solo-title .ico { width: 18px; height: 18px; color: var(--sec); }
+.solo-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Google Workspace -------------------------------------------------------------------- */
+.view.view-full { padding: 0; overflow: hidden; scrollbar-gutter: auto; }
+.view.view-full > .view-inner { max-width: none; height: 100%; }
+.ws { display: flex; flex-direction: column; height: 100%; }
+.ws-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--titlebar);
+  min-height: 46px;
+}
+.ws-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ws-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ws-tab .ico { width: 17px; height: 17px; }
+.ws-tab:hover { background: var(--surface-2); color: var(--text); }
+.ws-tab.active { background: color-mix(in srgb, var(--c-workspace) 16%, transparent); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-workspace) 35%, transparent); }
+.ws-tab.active .ico { color: var(--c-workspace); }
+.ws-badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--c-workspace);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+}
+.ws-badge[hidden] { display: none; }
+.ws-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--muted); }
+.ws-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.ws-actions .btn { margin: 0 4px; }
+.ws-menu { display: grid; }
+.ws-progress { height: 2px; background: linear-gradient(90deg, transparent, var(--c-workspace), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: ws-load 1.1s linear infinite; }
+.ws-progress[hidden] { display: none; }
+@keyframes ws-load { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+.ws-stage { position: relative; flex: 1; min-height: 0; background: #fff; }
+.ws-view { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; }
+.ws-view.shown { visibility: visible; }
+.ws-empty {
+  position: absolute;
+  inset: 46px 0 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: var(--muted);
+  background: var(--bg);
+}
+.ws-empty[hidden] { display: none; }
+/* a file's own window: just that file (its name is in the title bar) */
+.ws-solo .ws-tabs { display: none; }
+.ws-solo .ws-title { color: var(--text); }
+.ws-file .ws-actions .btn { display: none; }
+@media (prefers-reduced-motion: reduce) { .ws-progress { animation: none; background: var(--c-workspace); } }

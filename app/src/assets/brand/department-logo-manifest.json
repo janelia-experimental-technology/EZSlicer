@@ -1,0 +1,9 @@
+{
+  "selected": {
+    "id": "jet-logo",
+    "label": "jET Logo",
+    "file": "logos/jet-logo.svg",
+    "recommendedUse": "Default full-color logo (navy + lavender) for light surfaces, splash screens, about screens, and app branding."
+  },
+  "source": "department-logo.svg"
+}

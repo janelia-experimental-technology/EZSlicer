@@ -1,0 +1,4 @@
+{
+  "_comment": "Where the team lists are: jET Hangar keeps them in this folder (its own team-config.json says the same). EZSlicer reads and saves them as Hangar does. the --data switch overrides it.",
+  "dataFolder": "\\\\prfs\\jet\\jET Core Data"
+}

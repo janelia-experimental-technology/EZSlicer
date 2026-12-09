@@ -1,0 +1,180 @@
+/* 3D Print › Queue: the shared print queue on jET Shop (components/shop-queue.js). One time line, a row per printer. */
+.sq {
+  --sq-name: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 16px;
+  /* the time line scrolls sideways (Shift+scroll, a touchpad swipe, the scroll bar); the printers stay put */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.sq-head, .sq-row {
+  display: grid;
+  grid-template-columns: var(--sq-name) var(--sq-w, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  min-width: max-content;
+}
+.sq.zoomed .sq-head, .sq.zoomed .sq-row { width: max-content; }
+/* the printer names and the corner stay at the left while the time line scrolls under them */
+.sq-corner, .sq-name { position: sticky; left: 0; z-index: 3; }
+.sq-name { background: var(--surface); box-shadow: 12px 0 0 var(--surface); }
+.sq-corner { background: var(--bg, transparent); display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; }
+.sq-fit { padding: 2px 8px; }
+.sq-row.resin { --c-print: var(--c-resin); }
+.sq-key { position: sticky; left: 0; }
+.sq-corner { color: var(--muted); font-size: 12px; align-self: end; padding-bottom: 4px; }
+.sq-axis { position: relative; height: 22px; border-bottom: 1px solid var(--border); }
+.sq-tick {
+  position: absolute;
+  bottom: 4px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.sq-tick.now { color: var(--c-print); font-weight: 600; }
+.sq-tick.day { color: var(--text); font-weight: 600; }
+
+.sq-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-height: 68px;
+}
+.sq-row.needs { border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
+.sq-row[data-state='paused-fault'] { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.sq-name { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.sq-name b { display: block; }
+.sq-name .faint { font-size: 12px; }
+.sq-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sq-actions:empty { display: none; }
+
+.sq-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.sq-dot.printing { background: var(--success); }
+.sq-dot.ready { background: var(--info); }
+.sq-dot.paused-planned, .sq-dot.finished-clear-bed { background: var(--warning); animation: sq-pulse 1.6s ease-in-out infinite; }
+.sq-dot.paused-fault { background: var(--danger); animation: sq-pulse 0.9s ease-in-out infinite; }
+@keyframes sq-pulse { 50% { opacity: 0.35; } }
+
+.sq-lane { position: relative; min-height: 48px; overflow: hidden; border-radius: 6px; background: var(--surface-2); }
+.sq-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); opacity: 0.6; }
+.sq-grid.minor { opacity: 0.3; }
+.sq-nowline { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-print); z-index: 2; }
+.sq-empty { position: absolute; top: 50%; transform: translateY(-50%); margin-left: 10px; font-size: 12px; }
+
+.sq-bar {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  min-width: 6px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  z-index: 1;
+}
+.sq-bar-label { position: relative; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 30px; }
+.sq-bar.current {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c-print) 70%, transparent) var(--done), color-mix(in srgb, var(--c-print) 30%, transparent) var(--done));
+  border-color: var(--c-print);
+}
+.sq-bar.current.paused { border-color: var(--warning); border-style: dashed; }
+/* started before the board's left edge: no left edge, it carries on out of view */
+.sq-bar.clipped { border-left-style: none; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.sq-bar.waiting, .sq-bar.sending {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-3));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.sq-bar.waiting[draggable='true'] { cursor: grab; }
+.sq-bar.sending { animation: sq-pulse 1.2s ease-in-out infinite; }
+.sq-bar.next-up { border-color: var(--warning); box-shadow: 0 0 0 1px var(--warning) inset; }
+.sq-bar:hover { filter: brightness(1.15); }
+.sq-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.sq-key { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: 12px; }
+.sq-key span { display: inline-flex; align-items: center; gap: 6px; }
+.sq-key .k { display: inline-block; width: 14px; height: 10px; border-radius: 3px; }
+.sq-key .k.current { background: var(--c-print); }
+.sq-key .k.waiting { background: color-mix(in srgb, var(--accent) 40%, var(--surface-3)); }
+.sq-key .k.next { border: 2px solid var(--warning); }
+.sq-key .k.needs { background: var(--warning); border-radius: 50%; width: 10px; }
+
+.sq-detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.sq-detail dt { color: var(--muted); }
+.sq-detail dd { margin: 0; }
+.sq-fils { display: inline-flex; align-items: center; gap: 4px; }
+.sq-fils .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border-2); }
+
+/* the strip on 3D Print › Start */
+.sq-strip { margin-top: 14px; }
+.sq-strip:empty { display: none; }
+.sq-strip-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.sq-strip-head b { display: inline-flex; align-items: center; gap: 6px; }
+.sq-strip-rows { display: flex; flex-direction: column; gap: 4px; }
+.sq-strip-row {
+  display: grid;
+  grid-template-columns: 12px 90px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.sq-strip-row .sq-dot { margin-top: 0; }
+.sq-strip-row:hover { background: var(--surface-hover); }
+
+@media (max-width: 900px) {
+  .sq { --sq-name: 150px; }
+  .sq-strip-row { grid-template-columns: 12px 70px 1fr; }
+  .sq-strip-row > .faint { display: none; }
+}
+
+/* 3D Print › History: every print that ended (components/print-history.js) */
+.ph { display: grid; gap: 10px; padding: 4px 0 16px; }
+.ph-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ph-select { width: auto; min-width: 150px; }
+.ph-search { flex: 1 1 220px; max-width: 360px; }
+.ph-count { margin-left: auto; font-size: 12px; }
+.ph-list { display: grid; gap: 2px; }
+.ph-day { margin: 10px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.ph-row {
+  display: grid;
+  grid-template-columns: 76px 74px minmax(160px, 2fr) minmax(70px, 0.8fr) minmax(90px, 1fr) 84px minmax(120px, 1.2fr);
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.ph-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-head { background: none; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding-bottom: 2px; }
+.ph-time, .ph-took { font-variant-numeric: tabular-nums; }
+.ph-outcome { justify-self: start; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.ph-outcome.ok { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.ph-outcome.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.ph-outcome.off { color: var(--muted); background: var(--surface-3); }
+.ph-more { justify-self: center; }
+.ph-empty { padding: 20px 4px; }
+.sq-left { color: var(--text); font-variant-numeric: tabular-nums; }

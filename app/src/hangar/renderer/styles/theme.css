@@ -1,0 +1,257 @@
+/* Theme tokens. Dark is the default; [data-theme="light"] swaps every token. Section accents
+   (--c-*) are tuned per theme so text on them stays readable. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --brand-navy: #0b2149;
+  --brand-lavender: #bcbbd2;
+
+  --bg: #070b16;
+  --bg-glow-1: rgba(70, 80, 200, 0.16);
+  --bg-glow-2: rgba(188, 187, 210, 0.06);
+  --titlebar: #0a1020;
+  --surface: #0e1528;
+  --surface-2: #131c33;
+  --surface-3: #1a2440;
+  --surface-hover: #182239;
+  --border: #1d2845;
+  --border-2: #2a3659;
+  --text: #e9ecf6;
+  --text-2: #c4cade;
+  --muted: #8b94b2;
+  --faint: #5a6484;
+
+  --accent: #a6a4ff;
+  --on-accent: #0a0e1c;
+  --danger: #ff6b7d;
+  --success: #45d6a1;
+  --warning: #ffc45e;
+  --info: #6db7ff;
+
+  --c-home: #a6a4ff;
+  --c-print: #ff9452;
+  --c-laser: #ff5f8a;
+  --c-vendors: #3fd8bd;
+  --c-materials: #b9e35c;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 18px rgba(0, 0, 0, 0.22);
+  --shadow-2: 0 24px 70px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --glass: rgba(14, 21, 40, 0.78);
+  --backdrop: rgba(3, 6, 14, 0.6);
+  --grid-line: rgba(140, 150, 200, 0.06);
+  /* the slicers' 3D print bed (slicer/plate-view.js) */
+  --plate: #1b2238;
+  --plate-line: #8a94b8;
+  --plate-grid: 0.16;
+  --plate-grid-bold: 0.38;
+
+  --scroll-track: transparent;
+  --scroll-thumb: #253050;
+  --scroll-thumb-hover: #34416a;
+}
+
+/* The dark theme's other colors (Settings → Appearance → Dark colors; data-dark on <html>, set by
+   core/theme.js). Midnight is the block above. Both have solid floating panels (--glass) and a
+   lighter print bed with stronger grid lines, so the slicers keep their contrast. Keep the window
+   colors in main.js (THEME_CHROME) and the circles in app.css (.dark-dot) in step with these. */
+:root[data-theme="dark"][data-dark="graphite"] {
+  --bg: #141518;
+  --bg-glow-1: rgba(255, 255, 255, 0.025);
+  --bg-glow-2: rgba(255, 255, 255, 0.015);
+  --titlebar: #111214;
+  --surface: #1d1f23;
+  --surface-2: #25282d;
+  --surface-3: #2e3238;
+  --surface-hover: #2a2d33;
+  --border: #363a41;
+  --border-2: #4a4f58;
+  --text: #f2f3f5;
+  --text-2: #d4d7dc;
+  --muted: #a5aab3;
+  --faint: #7a808a;
+  --glass: rgba(29, 31, 35, 0.95);
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --plate: #2b2e33;
+  --plate-line: #d0d3d9;
+  --plate-grid: 0.22;
+  --plate-grid-bold: 0.5;
+  --scroll-thumb: #3c4047;
+  --scroll-thumb-hover: #4d525a;
+}
+
+:root[data-theme="dark"][data-dark="slate"] {
+  --bg: #1a1f2a;
+  --bg-glow-1: rgba(120, 130, 220, 0.07);
+  --bg-glow-2: rgba(188, 187, 210, 0.04);
+  --titlebar: #161a23;
+  --surface: #242b39;
+  --surface-2: #2c3445;
+  --surface-3: #363f52;
+  --surface-hover: #313a4c;
+  --border: #3d475b;
+  --border-2: #515d75;
+  --text: #f3f5f9;
+  --text-2: #d6dce6;
+  --muted: #aab4c6;
+  --faint: #7f8aa0;
+  --glass: rgba(36, 43, 57, 0.95);
+  --grid-line: rgba(180, 190, 230, 0.05);
+  --plate: #313a4d;
+  --plate-line: #c3cce0;
+  --plate-grid: 0.22;
+  --plate-grid-bold: 0.5;
+  --scroll-thumb: #435069;
+  --scroll-thumb-hover: #53627f;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f3f8;
+  --bg-glow-1: rgba(84, 81, 214, 0.08);
+  --bg-glow-2: rgba(11, 33, 73, 0.04);
+  --titlebar: #f8f9fc;
+  --surface: #ffffff;
+  --surface-2: #f6f7fb;
+  --surface-3: #eceef6;
+  --surface-hover: #f1f2f8;
+  --border: #e0e3ee;
+  --border-2: #cdd2e2;
+  --text: #10172f;
+  --text-2: #2c3452;
+  --muted: #5d6683;
+  --faint: #959cb5;
+
+  --accent: #5451d6;
+  --on-accent: #ffffff;
+  --danger: #d13a4f;
+  --success: #0f9767;
+  --warning: #b2730c;
+  --info: #1f6fd1;
+
+  --c-home: #5451d6;
+  --c-print: #d4601b;
+  --c-laser: #d42f5d;
+  --c-vendors: #0b9580;
+  --c-materials: #568c10;
+
+  --shadow-1: 0 1px 2px rgba(16, 23, 47, 0.06), 0 6px 16px rgba(16, 23, 47, 0.06);
+  --shadow-2: 0 24px 60px rgba(16, 23, 47, 0.18), 0 2px 8px rgba(16, 23, 47, 0.08);
+  --glass: rgba(255, 255, 255, 0.84);
+  --backdrop: rgba(16, 23, 47, 0.3);
+  --grid-line: rgba(16, 23, 47, 0.045);
+  --plate: #d9dce8;
+  --plate-line: #5d6683;
+  --plate-grid: 0.16;
+  --plate-grid-bold: 0.38;
+
+  --scroll-thumb: #cfd4e3;
+  --scroll-thumb-hover: #b1b8cf;
+}
+
+/* ---- base -------------------------------------------------------------------------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 600px at 12% -10%, var(--bg-glow-1), transparent 60%),
+    radial-gradient(900px 500px at 110% 110%, var(--bg-glow-2), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4 {
+  margin: 0;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+p { margin: 0; }
+
+[hidden] { display: none !important; }
+
+a { color: inherit; }
+
+button, input, textarea, select { font: inherit; color: inherit; }
+
+button { cursor: pointer; }
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* ---- scrollbars (from the jET GUI skill's theme foundation) ------------------------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+*::-webkit-scrollbar { width: 11px; height: 11px; }
+*::-webkit-scrollbar-track { background: var(--scroll-track); }
+*::-webkit-scrollbar-thumb {
+  min-height: 42px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scroll-thumb);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: padding-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--sec, var(--accent)) 80%, white);
+  outline-offset: 2px;
+}
+
+.only-light { display: none !important; }
+:root[data-theme="light"] .only-light { display: revert !important; }
+:root[data-theme="light"] .only-dark { display: none !important; }
+
+/* Theme switch: circular reveal (see core/theme.js). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root.reduce-motion *,
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

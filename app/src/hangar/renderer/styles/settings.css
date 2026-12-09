@@ -1,0 +1,50 @@
+/* Settings in tabs, which sections show, and the first-run section picker. */
+
+/* a hidden section's rail button */
+.rail-btn[hidden] { display: none !important; }
+
+/* ---- Settings: tabs down the left, one area each ------------------------------------ */
+.settings-modal .modal-body { padding-top: 6px; }
+.set-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; height: min(64vh, 660px); }
+.set-nav { display: grid; align-content: start; gap: 2px; padding-right: 14px; border-right: 1px solid var(--border); }
+.set-tab { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2); font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.set-tab .ico { width: 16px; height: 16px; color: var(--muted); }
+.set-tab:hover { background: var(--surface-2); color: var(--text); }
+.set-tab.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
+.set-tab.on .ico { color: var(--accent); }
+.set-content { overflow: auto; padding-right: 6px; }
+.set-content > .set-section:first-child { padding-top: 4px; }
+@media (max-width: 760px) {
+  .set-layout { grid-template-columns: 1fr; height: auto; }
+  .set-nav { grid-auto-flow: column; overflow-x: auto; padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+
+/* Settings › General › Sections */
+.set-sections { display: grid; gap: 2px; }
+.set-section-row { justify-content: flex-start; padding: 8px 4px; border-radius: 10px; }
+.set-section-row .label { flex: 1; min-width: 0; }
+.set-section-row.off .label b, .set-section-row.off .set-section-icon { opacity: 0.55; }
+.set-section-row .set-place { flex: none; }
+.set-section-row .set-place button { padding: 0 9px; }
+.set-sections-note { margin: -4px 0 8px; color: var(--muted); font-size: 12.5px; }
+.set-section-icon { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, var(--sec) 15%, transparent); color: var(--sec); }
+.set-section-icon .ico { width: 18px; height: 18px; }
+
+/* ---- the first-run picker ---------------------------------------------------------- */
+.section-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.section-pick-item { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; padding: 14px 40px 14px 14px; border: 1px solid var(--border-2); border-radius: 14px; background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+.section-pick-item:hover { border-color: color-mix(in srgb, var(--sec) 50%, var(--border-2)); }
+.section-pick-item.on { border-color: var(--sec); background: color-mix(in srgb, var(--sec) 10%, var(--surface-2)); }
+.section-pick-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--sec) 16%, transparent); color: var(--sec); }
+.section-pick-icon .ico { width: 20px; height: 20px; }
+.section-pick-text { display: grid; gap: 3px; }
+.section-pick-text span { color: var(--muted); font-size: 12.5px; }
+.section-pick-check { position: absolute; top: 12px; right: 12px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; border: 1.5px solid var(--border-2); color: transparent; }
+.section-pick-item.on .section-pick-check { border-color: var(--sec); background: var(--sec); color: #fff; }
+.section-pick-check .ico { width: 13px; height: 13px; }
+
+/* My apps (Settings › General) */
+.set-my-apps-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.set-my-apps-path { margin: 6px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+.set-my-apps-shared { display: flex; align-items: center; gap: 8px; margin: 18px 0 2px; font-size: 14px; }
+.set-my-apps-shared .ico { width: 18px; height: 18px; }

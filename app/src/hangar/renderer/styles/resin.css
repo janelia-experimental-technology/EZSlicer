@@ -1,0 +1,112 @@
+/* 3D Print → Resin: js/slicer/resin-pane.js. Same building blocks as the FDM slicer (slicer.css),
+   in UV violet so the two slicers are easy to tell apart. */
+:root, :root[data-theme="dark"] { --c-resin: #b58cff; }
+:root[data-theme="light"] { --c-resin: #7a45d6; }
+/* sending a plate to a resin printer (components/resin-send.js) */
+.resin-pick.on { border-color: var(--c-resin); background: color-mix(in srgb, var(--c-resin) 10%, var(--surface-2)); }
+.resin-pick.on .ico { color: var(--c-resin); }
+.resin-pick[disabled] { opacity: 0.55; cursor: not-allowed; }
+.resin-send-progress { display: grid; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.resin-send-progress .setup-bar { max-width: none; }
+
+.resin-pane { --sec: var(--c-resin); }
+.resin-stage { background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--c-resin) 9%, var(--surface)), var(--surface) 75%); }
+
+.resin-spec { display: grid; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.resin-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.resin-chips .chip { height: 22px; padding: 0 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.resin-meta { font-size: 12px; }
+.resin-hint { margin: 0; font-size: 12px; line-height: 1.45; }
+.resin-lift { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.resin-lift label { color: var(--text-2); font-size: 12px; }
+.resin-plan-status { min-height: 18px; font-size: 12.5px; }
+
+.link-btn { padding: 0; border: 0; background: none; color: var(--sec); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover { color: color-mix(in srgb, var(--sec) 75%, var(--text)); }
+
+/* "Planning supports…" while the engine works */
+.resin-plan { position: absolute; top: 58px; left: 12px; display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border: 1px solid var(--border-2); border-radius: 99px; background: var(--glass); backdrop-filter: blur(8px); color: var(--text-2); font-size: 12px; pointer-events: none; }
+.resin-plan[hidden] { display: none; }
+.resin-plan .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--sec); animation: pulse 1.2s infinite; }
+
+/* the layer exactly as the printer's screen shows it; click to swap it with the 3D view */
+.resin-layer-img { position: absolute; bottom: 14px; left: 14px; z-index: 2; width: min(260px, 32%); aspect-ratio: auto; border: 1px solid var(--border-2); border-radius: 10px; background: #000; box-shadow: var(--shadow-2); cursor: zoom-in; image-rendering: pixelated; transform: scaleY(-1); transition: width 0.2s ease; }
+.resin-layer-img[hidden] { display: none; }
+/* swapped: the layer fills the stage, the 3D view shrinks into the corner (click either to swap back) */
+.resin-stage.layer-main .resin-layer-img { inset: 0; width: 100%; height: 100%; object-fit: contain; border: 0; border-radius: 0; box-shadow: none; cursor: zoom-out; z-index: 1; }
+.resin-stage.layer-main > canvas:first-child { position: absolute; left: 14px; bottom: 14px; z-index: 3; transform: scale(0.3); transform-origin: bottom left; border: 1px solid var(--border-2); border-radius: 30px; box-shadow: var(--shadow-2); cursor: zoom-in; }
+/* Generate supports, above Slice */
+.support-btn { height: 40px; font-size: 14px; }
+.support-btn[hidden] { display: none; }
+.support-btn.busy { background: repeating-linear-gradient(-45deg, var(--sec) 0 14px, color-mix(in srgb, var(--sec) 80%, white) 14px 28px); background-size: 40px 40px; animation: busy 0.8s linear infinite; color: #fff; }
+.resin-base { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.resin-base label { color: var(--text-2); font-size: 12px; }
+.status.warn { color: var(--warning, #d9a33a); }
+
+/* the tabs, a pill per group: Start · FDM and Filaments · Resin and Resins · Printers and Queue */
+.slicer-tabs { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.slicer-tabs > .seg { flex: none; }
+.slicer-tabs button { white-space: nowrap; }
+/* FDM's pill in the FDM orange, Resin's in the resin purple, like the Start cards */
+.slicer-tabs > [data-group="fdm"] { --tab-tint: var(--c-print); }
+.slicer-tabs > [data-group="resin"] { --tab-tint: var(--c-resin); }
+.slicer-tabs > [data-group="fdm"], .slicer-tabs > [data-group="resin"] {
+  border-color: color-mix(in srgb, var(--tab-tint) 45%, var(--border-2));
+  background: color-mix(in srgb, var(--tab-tint) 7%, var(--surface));
+}
+.slicer-tabs > [data-group="fdm"] .ico, .slicer-tabs > [data-group="resin"] .ico { color: var(--tab-tint); }
+.slicer-tabs > [data-group="fdm"] button.on, .slicer-tabs > [data-group="resin"] button.on { background: color-mix(in srgb, var(--tab-tint) 24%, var(--surface-3)); }
+.resin-stage .object-tools { flex-wrap: wrap; justify-content: center; width: max-content; }
+.resin-stage .object-tools .obj-title { flex: 0 1 auto; min-width: 70px; }
+
+/* the team's profiles on jetliquid: copy to this PC, propose, approve, and where they came from */
+.resin-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.resin-source { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 1.4; }
+.resin-source svg { flex: none; width: 14px; height: 14px; margin-top: 1px; }
+.resin-more .select { width: 100%; }
+.resin-more .select.on { border-color: var(--c-resin, var(--accent)); }
+
+/* the support settings' pictures (support-pictures.js), beside the profile editor */
+.support-picture {
+  position: fixed; z-index: 9450; pointer-events: none; /* above drawers (9001) and menus (9400), under notices (9500) */ opacity: 0; transform: translateX(6px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  background: var(--surface); border: 1px solid var(--border-2); border-radius: 12px;
+  padding: 10px 10px 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.support-picture.on { opacity: 1; transform: none; }
+.support-picture svg { display: block; width: 100%; height: auto; }
+.support-picture-label { color: var(--faint); font-size: 12px; text-align: center; margin-top: 4px; }
+.support-picture .pic-plate { stroke: var(--faint); stroke-width: 2; }
+.support-picture .pic-part { fill: color-mix(in srgb, #b9a7ff 55%, transparent); stroke: #b9a7ff; stroke-width: 1; }
+.support-picture .pic-part-faint { fill: color-mix(in srgb, #b9a7ff 22%, transparent); stroke: color-mix(in srgb, #b9a7ff 55%, transparent); stroke-width: 1; stroke-dasharray: 3 3; }
+.support-picture .pic-sup { fill: #8fd8c9; stroke: none; }
+.support-picture .pic-sup-line { stroke: #8fd8c9; stroke-linecap: round; fill: none; }
+/* the setting itself: orange, apart from the part's lavender and the supports' teal */
+.support-picture .pic-mark { stroke: #ff9f43; stroke-width: 2; fill: none; }
+.support-picture .pic-mark-fill { fill: #ff9f43; }
+.support-picture .pic-guide { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 3; fill: none; }
+.support-picture .pic-text { fill: #ffb870; font-size: 12px; font-weight: 600; font-family: inherit; }
+.support-picture .pic-note { fill: var(--text-2, var(--text)); font-size: 11px; font-family: inherit; }
+.support-picture .pic-label { fill: #ff9f43; font-size: 13px; font-weight: 800; letter-spacing: 2px; font-family: inherit; }
+
+/* the layer slider stays on top of the layer picture when that fills the stage (swapped in) */
+.resin-stage .layer-box { z-index: 3; }
+.layer-box .layer-step { width: 24px; height: 24px; font-size: 15px; font-weight: 700; line-height: 1; background: var(--glass); backdrop-filter: blur(8px); border: 1px solid var(--border-2); }
+
+/* the Peel view's key (resin-pane.js renderPeelKey) */
+.peel-key { position: absolute; left: 14px; bottom: 14px; z-index: 3; width: clamp(230px, 40%, 320px); padding: 10px 12px; border: 1px solid var(--border-2); border-radius: 10px; background: var(--glass); backdrop-filter: blur(8px); font-size: 12px; }
+.peel-key[hidden] { display: none; }
+.peel-bar { height: 10px; border-radius: 5px; }
+.peel-ends { display: flex; justify-content: space-between; margin-top: 4px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.peel-why { margin-top: 6px; line-height: 1.35; }
+
+/* Auto's pick on the Supports card */
+.resin-auto { margin-top: 8px; }
+.peel-title { margin: 6px 0 4px; color: var(--text-2); font-weight: 600; }
+.peel-title:first-child { margin-top: 0; }
+
+/* the Hollow card (resin-pane.js renderHollow) */
+.hollow-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.hollow-row .num { display: flex; align-items: center; gap: 6px; }
+.hollow-row .num .input { width: 76px; }
+.hollow-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
