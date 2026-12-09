@@ -1,0 +1,205 @@
+{
+  "_comment": "The other jET projects Hangar is built on, each kept in its own repository. 'builtWith' is the version of that project this copy of Hangar was made and tested with: a tag, or a commit for code copied in between tags (then 'builtDate' is that commit's date). When a project tags something newer, its section's button in Hangar gets an update badge. After bringing Hangar up to a newer version, change builtWith here (and builtDate, for a commit). 'section' is the section whose button gets the badge ('sections' when several use it). 'how': copied = its code is inside Hangar; rewritten = Hangar has its own version of that app's screens; service = Hangar talks to it on jetliquid; installed = a separate program on the PC; engine = a program Hangar downloads and runs itself. The update feed is written by tools/update-feed on jetliquid (see its README) and read from <team folder>\\<feed>. 'api': the app's HTTP API that Hangar calls ('client': which of Hangar's clients, 'majors': the API major versions this Hangar speaks); an app that answers /api/version with another major gets a 'needs a newer Hangar' badge.",
+  "feed": "jET Asset Loan\\Hangar\\updates.json",
+  "hangar": {
+    "repo": "goetschs/jETHangar",
+    "branch": "main"
+  },
+  "integrations": [
+    {
+      "id": "ezslicer",
+      "name": "EZSlicer",
+      "section": "print",
+      "how": "engine",
+      "what": "The resin slicer’s engine: EZSlicer’s headless engine (API 1.0), which Hangar downloads at this version. From 0.4 the package carries ezslicer-engine.exe (Rust), which Hangar runs directly with no Python; older packages run with Hangar’s own Python through ezslicer_engine.py (src/main/resin/service.js). To move to a newer one, change builtWith and package together (from the release’s EZSlicer-Engine-<version>.zip and .sha256) and slice a test plate for each resin printer.",
+      "repo": "janelia-experimental-technology/EZSlicer",
+      "tagPrefix": "v",
+      "builtWith": "v0.6.8",
+      "releases": true,
+      "package": {
+        "asset": "EZSlicer-Engine-0.6.8.zip",
+        "url": "https://github.com/janelia-experimental-technology/EZSlicer/releases/download/v0.6.8/EZSlicer-Engine-0.6.8.zip",
+        "sha256": "5d14d2b06934665bcb74acecb0cf7f8b1cb08abfd4383276a4731f4b60cee8b7",
+        "size": 966874,
+        "exe": "version.txt",
+        "source": "https://github.com/janelia-experimental-technology/EZSlicer/tree/v0.6.8",
+        "license": "MIT"
+      }
+    },
+    {
+      "id": "ezfdm",
+      "name": "ezFDM",
+      "section": "print",
+      "how": "engine",
+      "what": "3D Print's FDM slicing: jET's OrcaSlicer build (gradient infill) and PancakeSlicer (non-planar) behind one engine API. It's 3D Print's only FDM slicer (ezFDM 0.3 or later); Hangar installs it on first use.",
+      "repo": "janelia-experimental-technology/ezFDM",
+      "tagPrefix": "ezfdm-v",
+      "releases": true,
+      "builtWith": "ezfdm-v0.1.0",
+      "api": {
+        "client": "ezfdm",
+        "majors": [
+          1
+        ]
+      },
+      "releasesOnly": true
+    },
+    {
+      "id": "fabricator",
+      "name": "jET Fabricator",
+      "section": "laser",
+      "how": "installed",
+      "what": "The Epilog laser software. Hangar's Laser section runs its engine (jETFabricator.exe --engine) for the job, the laser and its camera; its own window is still there for arrays and stock.",
+      "repo": "janelia-experimental-technology/jETFabricator",
+      "tagPrefix": "v",
+      "releases": true,
+      "tool": "jetfabricator",
+      "builtWith": "v1.7.0",
+      "install": {
+        "name": "jETFabricator",
+        "exe": "jETFabricator.exe",
+        "asset": "jETFabricator-*-win64.zip"
+      }
+    },
+    {
+      "id": "lists",
+      "name": "jET Lists app",
+      "section": "assets",
+      "how": "installed",
+      "what": "The asset system's lists editor, a program of its own (jET Lists.exe). Hangar installs and updates it from jET Releases; Assets › All lists is Hangar's own screen over jET Lists' API.",
+      "repo": "janelia-experimental-technology/ItemLoanKiosk",
+      "path": "desktop",
+      "tagPrefix": "lists-v",
+      "builtWith": "lists-v1.0.1",
+      "api": {
+        "client": "lists",
+        "majors": [
+          1
+        ]
+      },
+      "tool": "jetlists",
+      "install": {
+        "name": "jETLists",
+        "exe": "jET Lists.exe",
+        "asset": "jETLists-*-win64.zip"
+      }
+    },
+    {
+      "id": "service",
+      "name": "jET Asset Loan Service",
+      "section": "assets",
+      "how": "service",
+      "what": "The service on jetliquid behind Assets, Deliver, Team and Ask jET (health, pickups, people, staff status, Ask jET).",
+      "repo": "janelia-experimental-technology/ItemLoanKiosk",
+      "path": "service",
+      "tagPrefix": "service-v",
+      "builtWith": "service-v1.0.0",
+      "sections": [
+        "assets",
+        "deliver",
+        "team",
+        "ask"
+      ],
+      "api": {
+        "client": "service",
+        "majors": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "tablet",
+      "name": "jET Control kiosk tablet",
+      "section": "assets",
+      "how": "device",
+      "what": "The borrowers' kiosk, an Android app of its own that updates on the tablet. Hangar's kiosk mode is its own screen over the Asset Loan Service's API.",
+      "repo": "janelia-experimental-technology/ItemLoanKiosk",
+      "path": "tablet",
+      "tagPrefix": "tablet-",
+      "builtWith": "tablet-2026.11.13-0029"
+    },
+    {
+      "id": "console",
+      "name": "jET Central Console",
+      "section": "console",
+      "how": "installed",
+      "what": "The asset system's console, a program of its own (jET Central Console.exe), and its agent on jetliquid. Hangar installs and updates the program from jET Releases.",
+      "repo": "janelia-experimental-technology/ItemLoanKiosk",
+      "path": "console",
+      "tagPrefix": "console-v",
+      "builtWith": "console-v1.2.2",
+      "api": {
+        "client": "console",
+        "majors": [
+          1
+        ]
+      },
+      "tool": "jetconsole",
+      "install": {
+        "name": "jETCentralConsole",
+        "exe": "jET Central Console.exe",
+        "asset": "jETCentralConsole-*-win64.zip"
+      }
+    },
+    {
+      "id": "gateway",
+      "name": "jET Gateway",
+      "section": "home",
+      "how": "service",
+      "what": "Windows sign-in in front of the jET server apps on jetliquid (src/main/signin.js; the person chip shows who you are signed in as).",
+      "repo": "janelia-experimental-technology/jETGateway",
+      "tagPrefix": "v",
+      "builtWith": "v0.1.0"
+    },
+    {
+      "id": "releases",
+      "name": "jET Releases",
+      "section": "home",
+      "how": "service",
+      "what": "The store every Hangar gets its versions from, on jetliquid behind the jET Gateway at /releases (src/main/updates/releases.js): which version of each jET app is safe, and the packages. It deploys itself like the other server apps (its deploy runs as a separate task, so it carries on while jET Releases restarts).",
+      "repo": "janelia-experimental-technology/jETReleases",
+      "tagPrefix": "v",
+      "builtWith": "v0.1.1"
+    },
+    {
+      "id": "shop",
+      "name": "jET Shop",
+      "section": "devices",
+      "how": "service",
+      "what": "The shop-floor service on jetliquid behind the jET Gateway at /shop (/devices is an old alias): whether the shop’s devices answer on the network (src/main/devices-client.js), the Bambu printers’ live state and the shared print queue on 3D Print › Queue (src/main/shop-client.js), and the resin loaded in each Elegoo printer.",
+      "repo": "janelia-experimental-technology/jETShop",
+      "tagPrefix": "v",
+      "builtWith": "v0.2.0",
+      "sections": [
+        "devices",
+        "print"
+      ],
+      "api": {
+        "client": "shop",
+        "majors": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "time",
+      "name": "jET Time",
+      "section": "time",
+      "how": "service",
+      "what": "Hours each day per project and subtask, and expenses, on jetliquid behind the jET Gateway at /time; the Time section shows its page (src/main/jet-time.js). Deploys from its tag's source like the other server apps.",
+      "repo": "janelia-experimental-technology/jETTime",
+      "tagPrefix": "v",
+      "builtWith": "v0.1.1"
+    },
+    {
+      "id": "library",
+      "name": "jET Library",
+      "section": "library",
+      "how": "service",
+      "what": "The department's documents, read by jetliquid's model, on jetliquid behind the jET Gateway at /library; the Library section adds, browses and asks through its API (src/main/library-client.js). Deploys from its tag's source like the other server apps.",
+      "repo": "janelia-experimental-technology/jETLibrary",
+      "tagPrefix": "v",
+      "builtWith": "v0.1.0"
+    }
+  ]
+}

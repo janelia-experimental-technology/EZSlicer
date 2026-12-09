@@ -1,0 +1,521 @@
+{
+  "about": "jET Hangar’s 3D Print, copied by tools/sync-hangar.mjs. Don’t edit these files: change Hangar, then sync again.",
+  "hangar": {
+    "repo": "https://github.com/goetschs/jETHangar.git",
+    "commit": "b12cd354898c4778ccc69327be02941788b42771",
+    "dirty": false,
+    "syncedAt": "2026-12-09T22:47:03.712Z"
+  },
+  "patches": [
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "EZSlicer is the resin slicer: it opens on it, not on the FDM-or-resin Start tab"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "no Start (FDM or resin) and no FDM / Filaments tabs in EZSlicer (FDM printing is ezFDM’s)"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "no Queue or History tabs in EZSlicer: they are the Bambu printers’ (jET Shop)"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "no Start tab in EZSlicer"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "no OrcaSlicer badge in EZSlicer"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "the resin slicer’s purple on every EZSlicer tab (the Printers tab too)"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "the Printers tab’s line in EZSlicer is about the resin printers"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "EZSlicer’s name over the page"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "no Move to the FDM slicer in EZSlicer (there is no FDM slicer here; use ezFDM or jET Hangar)"
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "why": "EZSlicer never starts the FDM engine (ezFDM)"
+    },
+    {
+      "file": "renderer/js/slicer/resin-pane.js",
+      "why": "without To FDM the part’s tools showed the word null (objectTools.append writes it as text)"
+    },
+    {
+      "file": "main/engines/install.js",
+      "why": "EZSlicer’s engine and Python go in its own folder, apart from jET Hangar’s"
+    },
+    {
+      "file": "main/engines/packages.js",
+      "why": "integrations.json is src/hangar/integrations.json in EZSlicer"
+    }
+  ],
+  "packages": [
+    "fflate"
+  ],
+  "files": [
+    {
+      "file": "main/api/client.js",
+      "lines": 119
+    },
+    {
+      "file": "main/assetloan/jet-lists.js",
+      "lines": 297
+    },
+    {
+      "file": "main/assetloan/via-gateway.js",
+      "lines": 47
+    },
+    {
+      "file": "main/bambu/protocol.js",
+      "lines": 295
+    },
+    {
+      "file": "main/bambu/shop-printers.js",
+      "lines": 171
+    },
+    {
+      "file": "main/engines/install.js",
+      "lines": 199
+    },
+    {
+      "file": "main/engines/manager.js",
+      "lines": 135
+    },
+    {
+      "file": "main/engines/packages.js",
+      "lines": 21
+    },
+    {
+      "file": "main/hidden.js",
+      "lines": 39
+    },
+    {
+      "file": "main/notify.js",
+      "lines": 45
+    },
+    {
+      "file": "main/resin/plate-picture.js",
+      "lines": 102
+    },
+    {
+      "file": "main/resin/python-runtime.js",
+      "lines": 80
+    },
+    {
+      "file": "main/resin/service.js",
+      "lines": 427
+    },
+    {
+      "file": "main/resin/team-profiles.js",
+      "lines": 416
+    },
+    {
+      "file": "main/settings.js",
+      "lines": 115
+    },
+    {
+      "file": "main/sharepoint.js",
+      "lines": 79
+    },
+    {
+      "file": "main/shop-client.js",
+      "lines": 170
+    },
+    {
+      "file": "main/signin.js",
+      "lines": 65
+    },
+    {
+      "file": "main/slicer/models.js",
+      "lines": 121
+    },
+    {
+      "file": "main/slicer/orient.js",
+      "lines": 64
+    },
+    {
+      "file": "main/slicer/recent-models.js",
+      "lines": 111
+    },
+    {
+      "file": "main/slicer/step.js",
+      "lines": 82
+    },
+    {
+      "file": "main/store.js",
+      "lines": 813
+    },
+    {
+      "file": "main/updates/releases.js",
+      "lines": 169
+    },
+    {
+      "file": "main/updates/versions.js",
+      "lines": 55
+    },
+    {
+      "file": "renderer/js/components/csv-import.js",
+      "lines": 187
+    },
+    {
+      "file": "renderer/js/components/field-picture.js",
+      "lines": 67
+    },
+    {
+      "file": "renderer/js/components/print-history.js",
+      "lines": 143
+    },
+    {
+      "file": "renderer/js/components/print-queue.js",
+      "lines": 287
+    },
+    {
+      "file": "renderer/js/components/printer-alerts.js",
+      "lines": 61
+    },
+    {
+      "file": "renderer/js/components/printer-board.js",
+      "lines": 565
+    },
+    {
+      "file": "renderer/js/components/printer-hub.js",
+      "lines": 447
+    },
+    {
+      "file": "renderer/js/components/record-editor.js",
+      "lines": 613
+    },
+    {
+      "file": "renderer/js/components/record-list.js",
+      "lines": 895
+    },
+    {
+      "file": "renderer/js/components/record-viewer.js",
+      "lines": 150
+    },
+    {
+      "file": "renderer/js/components/resin-send.js",
+      "lines": 131
+    },
+    {
+      "file": "renderer/js/components/shop-queue.js",
+      "lines": 376
+    },
+    {
+      "file": "renderer/js/core/csv.js",
+      "lines": 91
+    },
+    {
+      "file": "renderer/js/core/format.js",
+      "lines": 83
+    },
+    {
+      "file": "renderer/js/core/import-map.js",
+      "lines": 119
+    },
+    {
+      "file": "renderer/js/core/motion.js",
+      "lines": 39
+    },
+    {
+      "file": "renderer/js/core/notify.js",
+      "lines": 37
+    },
+    {
+      "file": "renderer/js/core/schemas.js",
+      "lines": 452
+    },
+    {
+      "file": "renderer/js/core/sections.js",
+      "lines": 78
+    },
+    {
+      "file": "renderer/js/core/seen.js",
+      "lines": 51
+    },
+    {
+      "file": "renderer/js/core/shop-plan.js",
+      "lines": 60
+    },
+    {
+      "file": "renderer/js/core/sounds.js",
+      "lines": 44
+    },
+    {
+      "file": "renderer/js/core/stl.js",
+      "lines": 80
+    },
+    {
+      "file": "renderer/js/core/store.js",
+      "lines": 94
+    },
+    {
+      "file": "renderer/js/core/theme.js",
+      "lines": 87
+    },
+    {
+      "file": "renderer/js/core/vivarium.js",
+      "lines": 293
+    },
+    {
+      "file": "renderer/js/core/windows.js",
+      "lines": 167
+    },
+    {
+      "file": "renderer/js/modules/print.js",
+      "lines": 4191
+    },
+    {
+      "file": "renderer/js/slicer/ams-sides.js",
+      "lines": 66
+    },
+    {
+      "file": "renderer/js/slicer/ams.js",
+      "lines": 80
+    },
+    {
+      "file": "renderer/js/slicer/calibration.js",
+      "lines": 511
+    },
+    {
+      "file": "renderer/js/slicer/filament-names.js",
+      "lines": 69
+    },
+    {
+      "file": "renderer/js/slicer/filament-settings-editor.js",
+      "lines": 380
+    },
+    {
+      "file": "renderer/js/slicer/filament-settings.js",
+      "lines": 369
+    },
+    {
+      "file": "renderer/js/slicer/filaments.js",
+      "lines": 163
+    },
+    {
+      "file": "renderer/js/slicer/file-name.js",
+      "lines": 48
+    },
+    {
+      "file": "renderer/js/slicer/material-rules.js",
+      "lines": 156
+    },
+    {
+      "file": "renderer/js/slicer/normals.js",
+      "lines": 83
+    },
+    {
+      "file": "renderer/js/slicer/nozzle-setup.js",
+      "lines": 98
+    },
+    {
+      "file": "renderer/js/slicer/plan-follow.js",
+      "lines": 138
+    },
+    {
+      "file": "renderer/js/slicer/plate-fold.js",
+      "lines": 664
+    },
+    {
+      "file": "renderer/js/slicer/plate-view.js",
+      "lines": 1633
+    },
+    {
+      "file": "renderer/js/slicer/plate.js",
+      "lines": 925
+    },
+    {
+      "file": "renderer/js/slicer/recent-models.js",
+      "lines": 229
+    },
+    {
+      "file": "renderer/js/slicer/resin-orient.js",
+      "lines": 44
+    },
+    {
+      "file": "renderer/js/slicer/resin-pane.js",
+      "lines": 2009
+    },
+    {
+      "file": "renderer/js/slicer/resin-printers.js",
+      "lines": 335
+    },
+    {
+      "file": "renderer/js/slicer/resin-supports.js",
+      "lines": 436
+    },
+    {
+      "file": "renderer/js/slicer/rest-planes.js",
+      "lines": 333
+    },
+    {
+      "file": "renderer/js/slicer/rest-worker.js",
+      "lines": 14
+    },
+    {
+      "file": "renderer/js/slicer/send-dialog.js",
+      "lines": 287
+    },
+    {
+      "file": "renderer/js/slicer/send-rule.js",
+      "lines": 30
+    },
+    {
+      "file": "renderer/js/slicer/shop-plate.js",
+      "lines": 44
+    },
+    {
+      "file": "renderer/js/slicer/slice-errors.js",
+      "lines": 133
+    },
+    {
+      "file": "renderer/js/slicer/slice-settings-editor.js",
+      "lines": 199
+    },
+    {
+      "file": "renderer/js/slicer/slice-settings.js",
+      "lines": 342
+    },
+    {
+      "file": "renderer/js/slicer/step-mesh.js",
+      "lines": 17
+    },
+    {
+      "file": "renderer/js/slicer/support-pictures.js",
+      "lines": 83
+    },
+    {
+      "file": "renderer/js/slicer/thumb-worker.js",
+      "lines": 76
+    },
+    {
+      "file": "renderer/js/theme-boot.js",
+      "lines": 10
+    },
+    {
+      "file": "renderer/js/ui/dom.js",
+      "lines": 57
+    },
+    {
+      "file": "renderer/js/ui/fx.js",
+      "lines": 244
+    },
+    {
+      "file": "renderer/js/ui/icons.js",
+      "lines": 126
+    },
+    {
+      "file": "renderer/js/ui/light-logo.js",
+      "lines": 51
+    },
+    {
+      "file": "renderer/js/ui/part-pic.js",
+      "lines": 7
+    },
+    {
+      "file": "renderer/js/ui/popups.js",
+      "lines": 253
+    },
+    {
+      "file": "renderer/js/ui/printer-icons.js",
+      "lines": 72
+    },
+    {
+      "file": "renderer/styles/app.css",
+      "lines": 1762
+    },
+    {
+      "file": "renderer/styles/modules.css",
+      "lines": 486
+    },
+    {
+      "file": "renderer/styles/printers.css",
+      "lines": 285
+    },
+    {
+      "file": "renderer/styles/queue.css",
+      "lines": 181
+    },
+    {
+      "file": "renderer/styles/resin.css",
+      "lines": 113
+    },
+    {
+      "file": "renderer/styles/settings.css",
+      "lines": 51
+    },
+    {
+      "file": "renderer/styles/slicer.css",
+      "lines": 591
+    },
+    {
+      "file": "renderer/styles/theme.css",
+      "lines": 258
+    },
+    {
+      "file": "renderer/styles/windows.css",
+      "lines": 179
+    }
+  ],
+  "assets": [
+    "brand/jet-logo-one-color-white.svg",
+    "brand/jet-logo-one-color.svg",
+    "sound-kit/manifest.json",
+    "sound-kit/sound-player.d.ts",
+    "sound-kit/sound-player.js",
+    "sound-kit/sounds/app-ready.wav",
+    "sound-kit/sounds/app-start.wav",
+    "sound-kit/sounds/click-crisp.wav",
+    "sound-kit/sounds/click-soft.wav",
+    "sound-kit/sounds/confirm.wav",
+    "sound-kit/sounds/delete.wav",
+    "sound-kit/sounds/drag-start.wav",
+    "sound-kit/sounds/drawer-close.wav",
+    "sound-kit/sounds/drawer-open.wav",
+    "sound-kit/sounds/drop.wav",
+    "sound-kit/sounds/error.wav",
+    "sound-kit/sounds/focus-ring.wav",
+    "sound-kit/sounds/hover-tick.wav",
+    "sound-kit/sounds/loading-pulse.wav",
+    "sound-kit/sounds/message.wav",
+    "sound-kit/sounds/modal-close.wav",
+    "sound-kit/sounds/modal-open.wav",
+    "sound-kit/sounds/navigation-back.wav",
+    "sound-kit/sounds/navigation-forward.wav",
+    "sound-kit/sounds/notification.wav",
+    "sound-kit/sounds/save.wav",
+    "sound-kit/sounds/search.wav",
+    "sound-kit/sounds/success.wav",
+    "sound-kit/sounds/toggle-off.wav",
+    "sound-kit/sounds/toggle-on.wav",
+    "sound-kit/sounds/undo.wav",
+    "sound-kit/sounds/warning.wav"
+  ],
+  "tests": [
+    "auto-hardware.test.js",
+    "body-off.test.js",
+    "engines.test.js",
+    "filament-names.test.js",
+    "normals.test.js",
+    "orient.test.js",
+    "plan-follow.test.js",
+    "printer-alerts.test.js",
+    "recent-models.test.js",
+    "sections.test.js",
+    "send-rule.test.js",
+    "shop.test.js",
+    "signin.test.js"
+  ]
+}

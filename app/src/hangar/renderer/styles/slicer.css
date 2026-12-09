@@ -1,0 +1,590 @@
+/* The slicer: modules/print.js and js/slicer/*. */
+.slicer-tabs button { height: 30px; }
+
+/* setting up Hangar's own OrcaSlicer */
+.engine-setup .notice-body { display: grid; gap: 6px; min-width: 0; }
+.setup-bar { position: relative; height: 8px; max-width: 520px; margin-top: 4px; overflow: hidden; border-radius: 99px; background: color-mix(in srgb, var(--text) 14%, transparent); }
+.setup-bar i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: linear-gradient(90deg, var(--sec), color-mix(in srgb, var(--sec) 60%, white)); transition: width 0.25s ease; }
+.setup-bar i.busy { width: 30% !important; animation: setup-busy 1.2s ease-in-out infinite; }
+@keyframes setup-busy { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.setup-step { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ribbon.ok { --sec: var(--success); }
+.ribbon .ico { width: 13px; height: 13px; }
+.subpane[hidden] { display: none; }
+
+.slicer {
+  display: grid;
+  grid-template-columns: clamp(290px, 17vw, 380px) minmax(0, 1fr) clamp(290px, 17vw, 380px);
+  gap: 14px;
+  height: max(600px, calc(100vh - 205px));
+}
+
+@media (max-width: 1250px) {
+  .slicer { grid-template-columns: 270px minmax(0, 1fr) 270px; }
+}
+
+.slicer-col { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding-right: 2px; }
+.sl-card { display: grid; gap: 10px; padding: 14px; }
+.sl-card > h3 { margin-bottom: 0; font-size: 14px; }
+.sl-card .field > label { font-size: 12px; }
+.sl-card .select, .sl-card .input { height: 34px; }
+.sl-card .seg { width: 100%; }
+.sl-card .seg button { flex: 1; justify-content: center; }
+.num { display: flex; align-items: center; gap: 6px; }
+.num .input { width: 78px; }
+
+.slicer-stage {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--sec) 8%, var(--surface)), var(--surface) 75%);
+  box-shadow: var(--shadow-1);
+}
+
+.slicer-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.slicer-stage canvas:active { cursor: grabbing; }
+/* the turn so far, beside the pointer, while a part's rotation ring is dragged (plate-view.js) */
+.ring-angle { position: absolute; z-index: 6; padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-1); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
+.stage-tools { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: none; }
+.stage-tools > * { pointer-events: auto; }
+.stage-tools .seg, .stage-tools .btn { background: var(--glass); backdrop-filter: blur(8px); }
+.stage-tools .icon-btn { margin-left: auto; background: var(--glass); }
+.stage-tools .btn.btn-primary { background: var(--sec); color: var(--on-accent); }
+/* the empty plate's hint: a small solid card in the middle (a see-through box over most of the
+   stage tinted the bed inside it and left a lighter edge outside) */
+.stage-drop {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  width: min(290px, calc(100% - 48px));
+  padding: 16px 20px 18px;
+  gap: 6px;
+  translate: -50% -50%;
+  border-color: var(--border-2);
+  background: var(--glass);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-1);
+}
+
+.object-tools {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+  padding: 6px 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 14px;
+  background: var(--glass);
+  box-shadow: var(--shadow-2);
+  backdrop-filter: blur(10px);
+  transform: translateX(-50%);
+}
+
+/* FDM: the plate's tools, then the selected part's tools in a row under them, across the top */
+.stage-top { position: absolute; top: 12px; right: 12px; left: 12px; z-index: 2; container-type: inline-size; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.stage-top > * { pointer-events: auto; }
+/* the row is as wide as the plate, but only its buttons take the mouse (the plate turns and parts move under the rest) */
+.stage-top > .stage-tools { position: static; width: 100%; pointer-events: none; }
+.stage-top > .object-tools { position: static; flex-wrap: wrap; max-width: 100%; padding: 5px 6px; border-radius: 12px; box-shadow: var(--shadow-1); transform: none; }
+/* build plates: Plate 1 | Plate 2 | + Plate, under the plate's tools (print.js renderPlates) */
+.stage-top > .plate-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.stage-top > .plate-bar:empty { display: none; }
+.plate-bar .seg, .plate-bar .btn { background: var(--glass); backdrop-filter: blur(8px); }
+.plate-bar .btn.btn-primary { background: var(--sec); color: var(--on-accent); }
+.plate-tabs button .ico { width: 13px; height: 13px; margin-left: 4px; color: var(--success); }
+/* not much room: the part's name goes (it's in On the plate) */
+@container (max-width: 700px) { .stage-top .object-tools .obj-title { display: none; } }
+
+/* the printer picker: a tile per team printer, with its drawing (ui/printer-icons.js) */
+.printer-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }
+.printer-pick { display: grid; justify-items: center; gap: 2px; padding: 8px 6px 7px; border: 1.5px solid var(--border-2); border-radius: 12px; background: var(--surface-2); color: var(--text-2); font: inherit; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.printer-pick:hover { border-color: color-mix(in srgb, var(--sec) 55%, var(--border-2)); }
+.printer-pick.on { border-color: var(--sec); background: color-mix(in srgb, var(--sec) 12%, var(--surface-2)); color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sec) 18%, transparent); }
+.printer-pick .printer-ico-wrap { color: var(--sec); }
+.printer-pick .printer-ico { width: 34px; height: 34px; }
+.printer-pick b { font-size: 13px; }
+.printer-pick b + span { color: var(--muted); font-size: 11px; }
+
+.object-tools .obj-title { max-width: 180px; overflow: hidden; padding: 0 6px; font-size: 12.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.object-tools .num .input { width: 70px; height: 28px; }
+
+.layer-box { position: absolute; top: 64px; right: 14px; bottom: 60px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.layer-box > * { pointer-events: auto; }
+.layer-box .layer-range { margin-right: 2px; }
+.layer-range { flex: 1; width: 22px; writing-mode: vertical-lr; direction: rtl; accent-color: var(--sec); }
+/* pauses (modules/print.js writePauses): a mark on the slider at each, the button under the label */
+.layer-track { position: relative; display: flex; flex: 1; min-height: 0; }
+.layer-track .layer-range { flex: 1; }
+.pause-mark { position: absolute; right: 24px; width: 10px; height: 4px; border-radius: 2px; background: var(--warning); box-shadow: 0 0 0 1.5px var(--surface); pointer-events: none; }
+.pause-mark.hw { width: 14px; height: 5px; }
+.layer-pause { display: grid; justify-items: end; gap: 6px; }
+/* one line whatever it says, so the slider above keeps its height (print.js renderPauseControls) */
+.pause-btn { max-width: min(340px, 42vw); background: var(--glass); backdrop-filter: blur(8px); font-size: 11.5px; white-space: nowrap; }
+.pause-btn .pause-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pause-btn.on { border-color: color-mix(in srgb, var(--warning) 70%, transparent); color: var(--warning); }
+.pause-drop { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--border-2); border-radius: 8px; background: var(--glass); backdrop-filter: blur(8px); color: var(--text-2); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.pause-drop input { accent-color: var(--sec); }
+.pause-drop.unused { visibility: hidden; } /* off a pause: keeps its room, can't be clicked */
+.pause-list ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.pause-list li { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+.layer-label { padding: 4px 8px; border: 1px solid var(--border-2); border-radius: 8px; background: var(--glass); color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.layer-cut { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--warning, #e5a50a) 45%, transparent); border-radius: 8px; background: var(--glass); color: var(--warning, #e5a50a); font-size: 12px; white-space: nowrap; }
+.layer-cut .ico { width: 14px; height: 14px; }
+/* Recent files (slicer/recent-models.js): docked at the bottom of the right column, a grid of parts to drag onto the plate */
+.slicer-stage.drop-target { box-shadow: var(--shadow-1), inset 0 0 0 2px color-mix(in srgb, var(--sec) 70%, transparent); }
+.recent-dock { display: flex; flex: none; flex-direction: column; margin-top: auto; padding: 0; overflow: hidden; }
+/* about a third of the column (two rows of parts or so), the rest scrolls */
+.recent-dock.open { flex: 0 1 auto; height: max(240px, calc(max(600px, 100vh - 205px) * 0.36)); min-height: 220px; }
+.recent-head { display: flex; flex: none; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 14px; cursor: pointer; user-select: none; font-size: 14px; transition: background 0.12s; }
+.recent-head:hover { background: var(--surface-3); }
+.recent-head:focus-visible { outline: 2px solid var(--sec); outline-offset: -2px; }
+.recent-head > .ico { width: 17px; height: 17px; color: var(--sec); }
+.recent-count { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 11.5px; font-weight: 700; text-align: center; }
+.recent-count:empty { display: none; }
+.recent-gap { flex: 1; }
+.recent-chevron { display: grid; place-items: center; width: 28px; height: 28px; color: var(--text-2); }
+.recent-chevron .ico { width: 16px; height: 16px; }
+.recent-reload.spin .ico { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
+.recent-dock.open .recent-head { border-bottom: 1px solid var(--border); }
+.recent-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.recent-body[hidden] { display: none; }
+.recent-grid { display: grid; flex: 1; align-content: start; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; min-height: 0; padding: 8px; overflow-y: auto; }
+.recent-hint { flex: none; padding: 6px 12px 8px; border-top: 1px solid var(--border); color: var(--faint); font-size: 11.5px; text-align: center; }
+.recent-empty { grid-column: 1 / -1; padding: 10px 6px; color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
+.recent-tile { display: grid; gap: 3px; min-width: 0; padding: 5px; border-radius: 10px; cursor: grab; user-select: none; transition: background 0.12s; }
+.recent-tile:hover { background: var(--surface-3); }
+.recent-tile:active { cursor: grabbing; }
+.recent-pic { position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+.recent-pic img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.recent-kind { color: var(--faint); font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; }
+.recent-pic img + .recent-kind { position: absolute; right: 4px; bottom: 4px; padding: 1px 4px; border-radius: 4px; background: var(--glass); font-size: 8.5px; }
+.recent-name { display: -webkit-box; overflow: hidden; font-size: 11.5px; font-weight: 650; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-word; }
+.recent-sub { overflow: hidden; color: var(--faint); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.legend { position: absolute; bottom: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; max-width: 70%; padding: 8px 10px; border: 1px solid var(--border-2); border-radius: 10px; background: var(--glass); backdrop-filter: blur(8px); color: var(--text-2); font-size: 11.5px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; }
+/* each line type is a toggle: click to hide it in the preview */
+.legend { gap: 2px 4px; padding: 5px 6px; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 11.5px; font-weight: 600; transition: background 0.12s, color 0.12s, opacity 0.12s; }
+.legend-item:hover { background: var(--surface-3); color: var(--text); }
+.legend-item i { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.legend-item.off { opacity: 0.45; text-decoration: line-through; }
+.legend-item.off i { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.legend-item.all { color: var(--sec); }
+.layer-only { background: var(--glass); backdrop-filter: blur(8px); font-size: 11.5px; }
+.layer-only.on { border-color: color-mix(in srgb, var(--sec) 60%, transparent); color: var(--sec); }
+
+/* rotate popover and lay on face */
+.rotate-pop { display: grid; gap: 8px; padding: 6px; }
+.rotate-head { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.rotate-head .faint { font-size: 12px; }
+.rotate-row { display: grid; grid-template-columns: 22px auto 1fr auto auto; align-items: center; gap: 6px; }
+.rotate-row .input { height: 28px; text-align: right; }
+.rotate-row .btn { padding: 0 8px; }
+.rotate-row .axis { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: #fff; font-size: 12px; font-weight: 800; }
+.rotate-row.axis-x .axis { background: #e5484d; }
+.rotate-row.axis-y .axis { background: #30a46c; }
+.rotate-row.axis-z .axis { background: #3e63dd; }
+.rotate-foot { display: flex; align-items: center; gap: 6px; padding-top: 4px; border-top: 1px solid var(--border); font-size: 12px; }
+.rotate-foot .btn { margin-left: auto; }
+.object-tools .face-hint { display: inline-flex; align-items: center; gap: 6px; max-width: none; color: var(--sec); }
+canvas.face-pick { cursor: crosshair; }
+
+.slots { display: grid; gap: 8px; }
+.slot { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.slot-n { display: grid; flex: none; place-items: center; width: 26px; height: 26px; margin-top: 4px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 800; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--border-2); }
+.slot-main { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.slot-main .select { height: 32px; font-size: 12.5px; }
+.slot-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sl-card .seg.mini { width: auto; padding: 2px; }
+.sl-card .seg.mini button { flex: none; height: 22px; padding: 0 8px; font-size: 11px; }
+.color-input.sm { width: 34px; height: 32px; }
+.select.mini { width: 54px; height: 28px; padding: 0 6px; font-size: 12px; }
+
+.obj-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.obj { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.obj:hover { background: var(--surface-2); }
+.obj.on { border-color: color-mix(in srgb, var(--sec) 50%, transparent); background: color-mix(in srgb, var(--sec) 10%, transparent); }
+.obj.bad { border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.obj.bad .obj-sub { color: var(--danger); }
+.obj-main { flex: 1; min-width: 0; }
+.obj-name { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.obj-sub { color: var(--faint); font-size: 11.5px; }
+
+.result-top { display: flex; align-items: center; gap: 12px; }
+.result-thumb { width: 76px; height: 76px; padding: 4px; border-radius: 10px; background: var(--surface-3); }
+.result-time { font-size: 24px; font-weight: 750; letter-spacing: -0.01em; }
+.result-fils { display: grid; gap: 5px; }
+.result-fil { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.result-fil b { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.result-fil > span:not(.swatch) { flex: 1; min-width: 0; }
+.result-warn { margin: 0; padding: 8px 10px; }
+.result-warn p { font-size: 12px; }
+.result-actions { display: grid; gap: 6px; }
+.result-actions .btn { width: 100%; }
+/* why Send is off (the printer's busy: send-rule.js) */
+.send-hint { margin: 0; font-size: 12.5px; color: var(--warning); }
+
+.slice-btn { flex: none; height: 48px; border-radius: 14px; font-size: 15px; }
+.slice-btn .ico { width: 19px; height: 19px; }
+/* Slice all, right under Slice (more than one plate to slice) */
+.slice-all-btn { flex: none; height: 40px; margin-top: -4px; border-radius: 12px; border-color: color-mix(in srgb, var(--sec) 45%, var(--border)); color: var(--text); font-size: 14px; }
+.slice-all-btn .ico { width: 17px; height: 17px; color: var(--sec); }
+.slice-all-btn[hidden] { display: none; }
+.slice-btn.busy { background: repeating-linear-gradient(-45deg, var(--sec) 0 14px, color-mix(in srgb, var(--sec) 80%, white) 14px 28px); background-size: 40px 40px; animation: busy 0.8s linear infinite; }
+/* Stop slicing, inside the busy slice button (3D Print and Resin) */
+.slice-btn .slice-stop { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: 8px; border-radius: 50%; background: rgba(0, 0, 0, 0.22); cursor: pointer; }
+.slice-btn .slice-stop:hover { background: rgba(0, 0, 0, 0.38); }
+.slice-btn .slice-stop .ico { width: 14px; height: 14px; }
+
+.printer-live { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.status.ok { color: var(--text-2); }
+.status.ok .status-dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
+.status.bad { color: var(--danger); }
+.status.bad .status-dot { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+.status-dot.pulse-dot { background: var(--sec); animation: pulse 1.2s infinite; color: var(--sec); }
+
+.ams { display: grid; gap: 8px; }
+.ams-unit { display: grid; gap: 6px; }
+.ams-head { color: var(--text-2); font-size: 12px; font-weight: 650; }
+.ams-trays { display: flex; flex-wrap: wrap; gap: 6px; }
+.ams-empty { color: var(--faint); font-size: 12.5px; }
+
+.spool { display: grid; justify-items: center; gap: 2px; width: 50px; padding: 6px 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text-2); font-size: 11px; }
+button.spool:hover { border-color: var(--sec); }
+.spool.on { border-color: var(--sec); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sec) 30%, transparent); }
+.spool-disc { position: relative; width: 28px; height: 28px; overflow: hidden; border-radius: 50%; background: var(--spool); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25), inset 0 0 0 7px color-mix(in srgb, var(--spool) 75%, black), inset 0 0 0 9px rgba(255, 255, 255, 0.3); }
+.spool.empty .spool-disc { border: 1.5px dashed var(--border-2); box-shadow: none; }
+.spool-left { position: absolute; right: 0; bottom: 0; left: 0; height: calc(100% - var(--left)); background: rgba(0, 0, 0, 0.35); }
+.spool-type { font-weight: 700; }
+.spool-slot { color: var(--faint); font-size: 10px; }
+
+.send { display: grid; gap: 14px; }
+/* "The bed is clear": the last print is still marked as on the bed in jET Shop (send-dialog.js) */
+.send-bed { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.send-bed input { margin-top: 3px; accent-color: var(--sec); width: 16px; height: 16px; flex: none; }
+.map { display: grid; gap: 6px; }
+.map-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px minmax(0, 1.3fr); align-items: center; gap: 10px; font-size: 13px; }
+.map-row .ico { width: 14px; height: 14px; color: var(--faint); }
+.map-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-row .select { height: 32px; font-size: 12.5px; }
+
+.pick-list { display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.pick { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.pick input { width: 16px; height: 16px; accent-color: var(--sec); }
+
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-bottom: 24px; }
+.machine.live { gap: 10px; }
+.job-bar { height: 6px; overflow: hidden; border-radius: 99px; background: var(--surface-3); }
+.job-bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--c-print), var(--c-laser)); }
+
+@keyframes busy { to { background-position: 40px 0; } }
+
+/* 3D Print → Start: FDM or resin, side by side (neither is the default) */
+.print-home { display: grid; gap: 18px; align-content: start; padding-top: 4px; }
+.print-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+.print-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 250px;
+  overflow: hidden;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--sec) 16%, transparent), transparent 60%),
+    var(--surface);
+  box-shadow: var(--shadow-1);
+  animation: card-in 0.4s both;
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+.print-choice + .print-choice { animation-delay: 70ms; }
+.print-choice:hover { border-color: color-mix(in srgb, var(--sec) 55%, var(--border)); transform: translateY(-2px); box-shadow: var(--shadow-2, var(--shadow-1)); }
+.print-choice-head { display: flex; align-items: center; gap: 14px; }
+.print-choice-icon { display: grid; flex: none; place-items: center; width: 52px; height: 52px; border-radius: 15px; color: var(--sec); background: color-mix(in srgb, var(--sec) 15%, transparent); }
+.print-choice-icon .ico { width: 26px; height: 26px; }
+.print-choice-kind { color: var(--sec); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.print-choice h2 { margin: 2px 0 0; font-size: 20px; }
+.print-choice p { margin: 0; max-width: 46ch; color: var(--text-2); font-size: 14px; line-height: 1.5; }
+.print-choice-facts { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.print-choice-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; }
+.print-home-hint { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
+.print-home-hint .ico { width: 16px; height: 16px; flex: none; }
+
+/* the question when parts are dropped */
+.print-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.print-picks.three { grid-template-columns: 1fr 1fr 1fr; }
+.print-pick {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.print-pick:hover, .print-pick:focus-visible { border-color: var(--sec); background: color-mix(in srgb, var(--sec) 10%, var(--surface-2)); outline: none; }
+.print-pick.open { border-color: color-mix(in srgb, var(--sec) 60%, var(--border)); }
+.print-pick .print-choice-icon { width: 40px; height: 40px; border-radius: 12px; }
+.print-pick .print-choice-icon .ico { width: 21px; height: 21px; }
+.print-pick b { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.print-pick kbd { padding: 1px 6px; border: 1px solid var(--border-2); border-radius: 6px; color: var(--muted); font: 600 11px/1.4 inherit; }
+.print-pick-sub { color: var(--text-2); font-size: 13px; }
+.print-pick small { min-height: 1.2em; color: var(--sec); font-size: 12px; font-weight: 600; }
+@media (max-width: 560px) { .print-picks { grid-template-columns: 1fr; } }
+
+/* ---- a part made of several bodies (a STEP's bodies, a logo filled in flush) ------------------- */
+.obj { flex-wrap: wrap; }
+.obj-bodies { display: grid; grid-template-columns: minmax(0, 1fr); flex-basis: calc(100% - 24px); min-width: 0; gap: 3px; margin: 2px 0 0 24px; padding-left: 8px; border-left: 2px solid var(--border-2); box-sizing: border-box; }
+.obj-body { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; }
+.obj-body-name { flex: 1 1 48px; min-width: 48px; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
+.swatch.sm { width: 12px; height: 12px; }
+
+/* ---- Print settings: the common things, then "More settings" ----------------------------------- */
+.field-note { display: block; margin-top: 4px; font-size: 11.5px; }
+.more-settings { margin-top: 4px; border-top: 1px solid var(--border); }
+.more-settings > summary { padding: 9px 2px 4px; color: var(--muted); font-size: 12.5px; font-weight: 650; cursor: pointer; list-style: none; }
+.more-settings > summary::before { content: '▸'; display: inline-block; width: 14px; transition: transform 0.15s; }
+.more-settings[open] > summary::before { transform: rotate(90deg); }
+.more-settings > summary:hover { color: var(--text); }
+.more-settings[open] { display: grid; gap: 10px; padding-bottom: 2px; }
+
+/* ---- picking filaments: click a spool in the printer card's AMS (modules/print.js) ------------ */
+.printer-live-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.printer-live-actions { display: flex; gap: 2px; flex-wrap: wrap; }
+/* Which nozzle each AMS feeds (slicer/ams-sides.js) */
+.side-pick { display: grid; gap: 12px; min-width: 0; }
+.side-pick-rows { display: grid; gap: 8px; }
+.side-pick-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.side-pick-row .seg { flex: none; width: auto; }
+.side-pick-name { flex: 1; min-width: 0; }
+.side-pick-row .seg button { white-space: nowrap; }
+.side-pick-says { font-size: 12px; margin-top: 2px; }
+.pick-hint { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.pick-hint .ico { width: 14px; height: 14px; color: var(--sec); }
+.printer-live .ams-sides.stacked { grid-template-columns: 1fr; gap: 10px; }
+.printer-live .ams-trays { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.printer-live .spool { width: auto; min-width: 0; }
+/* the Send dialog (slicer/send-dialog.js): the trays the filaments print from lit up with their numbers;
+   the spool in the nozzle now only dashed, so it isn't taken for one of them */
+.spool-badge { position: absolute; top: 3px; right: 3px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--sec); color: var(--on-accent, #fff); font-size: 10px; font-weight: 800; line-height: 15px; text-align: center; }
+.send-ams .spool.feeding:not(.on) { border-style: dashed; border-color: color-mix(in srgb, var(--text-2) 55%, transparent); box-shadow: none; }
+.send-ams .spool.on { border-color: var(--sec); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sec) 35%, transparent); }
+.send-ams button.spool { cursor: pointer; }
+.send-ams-key { margin: 6px 0 0; font-size: 11.5px; }
+.status.warn { color: var(--text-2); }
+.status.warn .status-dot { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 25%, transparent); }
+.spool.used::after { content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--sec); box-shadow: 0 0 0 2px var(--surface-2); }
+.spool { position: relative; }
+button.spool:disabled { cursor: default; opacity: 0.55; }
+.not-loaded { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.not-loaded .select { flex: 1; min-width: 0; height: 32px; font-size: 12.5px; }
+.slots-hint { margin: 2px 0 0; font-size: 11.5px; }
+button.obj-body { width: 100%; overflow: hidden; padding: 3px 6px; border: 1px solid transparent; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.obj-body:hover { background: var(--surface-2); }
+button.obj-body.on { border-color: color-mix(in srgb, var(--sec) 55%, transparent); background: color-mix(in srgb, var(--sec) 12%, transparent); }
+/* the right-click menu on a part (modules/print.js openPartMenu); items are printers.css .pmenu-item */
+.part-menu .pmenu-title { overflow: hidden; padding: 4px 10px 6px; color: var(--faint); font-size: 11.5px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.part-menu .pmenu-label { display: grid; flex: 1; min-width: 0; line-height: 1.2; }
+.part-menu .pmenu-label small { overflow: hidden; color: var(--faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.part-menu .pmenu-item:disabled { color: var(--faint); cursor: default; }
+.part-menu .pmenu-item:disabled:hover { background: transparent; }
+.part-menu .pmenu-item { height: auto; min-height: 34px; }
+.part-menu .pmenu-clone { cursor: default; }
+.part-menu .pmenu-clone:hover { background: transparent; }
+.part-menu .pmenu-clone .input { width: 58px; height: 28px; padding: 0 6px; }
+.part-menu .pmenu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+/* groups of bodies (modules/print.js bodyList): a logo's letters are one row; Ctrl or Shift-click picks more */
+button.obj-body.some { border-color: color-mix(in srgb, var(--sec) 30%, transparent); border-style: dashed; }
+button.obj-body.group .obj-body-name, button.obj-body.main .obj-body-name { color: var(--text); font-weight: 600; }
+button.obj-body.member { width: calc(100% - 16px); margin-left: 16px; padding-block: 2px; }
+.obj-body-sw { display: inline-flex; flex: none; }
+.obj-body-sw .swatch + .swatch { margin-left: -5px; box-shadow: 0 0 0 1.5px var(--surface); }
+.obj-body-tag { flex: none; padding: 0 5px; border-radius: 5px; background: var(--surface-3); color: var(--faint); font-size: 10px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+.obj-body-count { flex: none; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 10.5px; font-weight: 700; text-align: center; }
+.obj-body-more { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-right: -3px; border-radius: 5px; color: var(--faint); }
+.obj-body-more:hover { background: var(--surface-3); color: var(--text); }
+.obj-body-more .ico { width: 13px; height: 13px; }
+.obj-body-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 2px 6px 0; color: var(--faint); font-size: 11px; }
+/* split a part's bodies into separate parts */
+.obj-body-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.obj-body-act { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; font-size: 11px; cursor: pointer; }
+.obj-body-act:hover { background: var(--surface-3); color: var(--text); }
+.obj-body-act .ico { width: 12px; height: 12px; }
+.obj-body-fil { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+/* inserted hardware: the switch on a body's row, and the row once it's hardware */
+.obj-body-hw { display: grid; flex: none; place-items: center; width: 22px; height: 20px; margin-right: -3px; border-radius: 5px; color: var(--faint); opacity: 0; transition: opacity 0.12s; }
+.obj-body:hover .obj-body-hw, .obj-body-hw:focus-visible, .obj-body-hw.on { opacity: 1; }
+.obj-body-hw:hover { background: var(--surface-3); color: var(--text); }
+.obj-body-hw.on { background: color-mix(in srgb, var(--warning) 22%, transparent); color: var(--warning); }
+.obj-body-hw .ico { width: 13px; height: 13px; }
+/* a body left off the print: faint, struck through, its switch lit */
+button.obj-body.off .obj-body-name, button.obj-body.off .obj-body-fil { color: var(--faint); text-decoration: line-through; }
+.obj-body-off.on { background: color-mix(in srgb, var(--danger, #e5534b) 18%, transparent); color: var(--danger, #e5534b); }
+.swatch.off-swatch { background: repeating-linear-gradient(45deg, var(--surface-3) 0 3px, transparent 3px 6px); border: 1px dashed var(--faint); }
+.obj-body.hardware .obj-body-name { font-style: italic; }
+.obj-body.hardware .obj-body-fil { color: var(--warning); }
+.hw-swatch { background: linear-gradient(135deg, #d9dee3, #8d959e 55%, #c3c9cf); }
+
+/* ---- sent: the plate folds into a paper plane (slicer/plate-fold.js) ---------------------------- */
+.fold-layer { position: fixed; inset: 0; z-index: 9900; width: 100vw; height: 100vh; pointer-events: none; }
+/* the wind that brings the next plate in (plate-fold.js gustAcross) */
+.stage-gust { position: absolute; z-index: 3; left: 0; height: 2px; border-radius: 99px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 55%, transparent), transparent); pointer-events: none; }
+.slicer-stage canvas { transition: opacity 0.35s ease; }
+.slicer-stage.folding canvas { opacity: 0.18; }
+.fold-sheet { position: fixed; z-index: 9900; display: flex; pointer-events: none; perspective: 900px; filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.35)); }
+.fold-half { position: relative; flex: 1; transform-style: preserve-3d; }
+.fold-half.left { transform-origin: right center; z-index: 1; }
+.fold-face { position: absolute; inset: 0; backface-visibility: hidden; background-color: #f6f5f0; }
+.fold-half.left .fold-face.front { border-radius: 3px 0 0 3px; }
+.fold-half.right .fold-face.front { border-radius: 0 3px 3px 0; }
+.fold-face.front { background-repeat: no-repeat; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+.fold-face.back { transform: rotateY(180deg); background: linear-gradient(90deg, #e9e7df, #f8f7f2); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.fold-half.right .fold-face.back { display: none; }
+.plane-landed { animation: plane-landed 1s ease-out; }
+@keyframes plane-landed {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-print) 70%, transparent); transform: scale(1); }
+  25% { transform: scale(1.12); }
+  60% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--c-print) 0%, transparent); transform: scale(0.98); }
+  100% { box-shadow: 0 0 0 0 transparent; transform: scale(1); }
+}
+
+/* ---- a team filament's slicer settings (Team Filaments editor: slicer/filament-settings-editor.js) ---- */
+.fs { display: grid; gap: 10px; min-width: 0; }
+.fs-intro { margin: 0; font-size: 12.5px; }
+/* Print settings › All settings: the small button in the card's heading, and its window */
+.sl-card > h3:has(.all-settings) { display: flex; align-items: center; width: 100%; }
+.sl-card > h3 .all-settings { height: 26px; margin-left: auto; padding: 0 8px; gap: 5px; font-size: 12px; font-weight: 500; }
+.sl-card > h3 .all-settings .ico { width: 14px; height: 14px; color: inherit; }
+.sl-card > h3 .all-settings.on { color: var(--text); background: color-mix(in srgb, var(--sec, var(--c-print)) 14%, transparent); }
+.ss-modal .modal-body { display: grid; }
+.ss .fs-tabs { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.ss-loading { animation: ss-pulse 1.4s ease-in-out infinite; }
+@keyframes ss-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .ss-loading { animation: none; } }
+.fs-head { display: grid; gap: 6px; }
+.fs-head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
+.fs-head-row .spacer { flex: 1; }
+.fs-machine { width: auto; height: 30px; padding: 0 8px; font-size: 12.5px; }
+.fs-preset { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.fs-note { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; }
+.fs-note .ico { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+.fs-tabs { display: flex; flex-wrap: wrap; width: 100%; }
+.fs-tabs button { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
+.fs-count { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 99px; background: color-mix(in srgb, var(--sec) 22%, transparent); color: var(--text); font-size: 10.5px; line-height: 17px; text-align: center; }
+.fs-panel { display: grid; gap: 12px; min-width: 0; }
+.fs-tab-note { margin: 0; font-size: 12px; }
+.fs-group { display: grid; gap: 2px; min-width: 0; }
+.fs-group-head { padding: 4px 2px; font-size: 12.5px; }
+.fs-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto 26px; align-items: center; gap: 4px 10px; padding: 5px 6px 5px 10px; border-radius: 8px; }
+.fs-row:hover { background: var(--surface-2); }
+/* set here (not the preset's): a mark like Bambu Studio's */
+.fs-row::before { content: ''; position: absolute; top: 7px; bottom: 7px; left: 2px; width: 3px; border-radius: 3px; background: transparent; }
+.fs-row.set::before { background: var(--sec); }
+.fs-row .fs-reset { visibility: hidden; }
+.fs-row.set .fs-reset { visibility: visible; }
+.fs-label { min-width: 0; color: var(--text-2); font-size: 12.5px; }
+.fs-row.set .fs-label { color: var(--text); font-weight: 600; }
+.fs-boxes { display: flex; gap: 8px; }
+.fs-box { display: grid; grid-template-columns: auto auto; align-items: center; gap: 2px 5px; }
+.fs-box-head { grid-column: 1 / -1; color: var(--faint); font-size: 10.5px; }
+.fs-input.input { width: 92px; height: 30px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.fs-input.select { width: 168px; height: 30px; padding: 0 8px; font-size: 12.5px; }
+.fs-unit { width: 40px; color: var(--faint); font-size: 11.5px; }
+.fs-hint { grid-column: 1 / 3; font-size: 11.5px; line-height: 1.35; }
+.fs-row-wide { grid-template-columns: minmax(0, 1fr); }
+.fs-row-top { display: flex; align-items: center; justify-content: space-between; }
+.fs-gcode.textarea { min-height: 96px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; white-space: pre; }
+.fs-other .fs-label { overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.fs-other-value { overflow: hidden; max-width: 170px; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) {
+  .fs-row { grid-template-columns: minmax(0, 1fr) 26px; }
+  .fs-boxes { grid-column: 1 / 2; }
+  .fs-hint { grid-column: 1 / -1; }
+}
+
+/* the support material switch: an icon (its contact layer in the spool's color) and the name (print.js supportPicks) */
+.seg.support-seg button { flex: 1 1 0; min-width: 0; gap: 4px; padding: 0 4px; font-size: 12px; }
+.seg.support-seg button .ico { flex: none; width: 16px; height: 16px; }
+.seg.support-seg .seg-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.support-sum .support-where { color: var(--text-2); font-weight: 650; }
+.support-sum .support-where.missing { color: var(--warning); }
+
+/* Filaments › Calibrate (print.js openCalibrate): 1 Print a test · 2 Enter results */
+.calib { --sec: var(--accent); display: grid; gap: 12px; width: min(600px, 100%); min-width: 0; } /* a window: the app's accent, like its buttons */
+.calib p, .calib span { overflow-wrap: anywhere; }
+.calib h4 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13.5px; }
+.calib h5 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; }
+.calib .ico { width: 15px; height: 15px; }
+.calib-num { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--surface-3); color: var(--text); font-size: 12.5px; font-weight: 700; }
+.calib-num.sm { width: 20px; height: 20px; font-size: 11.5px; }
+.calib-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.calib-step { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border-2); border-radius: 12px; background: var(--surface-2); color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.calib-step:hover { color: var(--text); border-color: color-mix(in srgb, var(--sec) 40%, var(--border-2)); }
+.calib-step-text { display: grid; gap: 1px; min-width: 0; }
+.calib-step b { font-size: 13.5px; color: var(--text); }
+.calib-step small { font-size: 11.5px; color: var(--faint); }
+.calib-step.on { border-color: var(--sec); background: color-mix(in srgb, var(--sec) 13%, var(--surface-2)); box-shadow: inset 0 0 0 1px var(--sec); }
+.calib-step.on .calib-num { background: var(--sec); color: var(--on-accent, #fff); }
+.calib-count { margin-left: auto; min-width: 22px; padding: 2px 7px; border-radius: 999px; background: var(--warning); color: #1a1205; font-size: 12px; font-weight: 700; text-align: center; }
+.calib-panel { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.calib-ask { color: var(--text-2); }
+.calib-tests { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.calib-test { display: grid; align-content: start; gap: 3px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border-2); border-radius: 10px; background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 12px; line-height: 1.4; text-align: left; cursor: pointer; }
+.calib-test:hover { border-color: color-mix(in srgb, var(--sec) 40%, var(--border-2)); }
+.calib-test b { font-size: 13px; color: var(--text); }
+.calib-test.all { grid-column: 1 / -1; }
+.calib-test.on { border-color: var(--sec); background: color-mix(in srgb, var(--sec) 13%, var(--surface-2)); box-shadow: inset 0 0 0 1px var(--sec); }
+.calib-detail { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border-2); border-radius: 12px; background: var(--surface); }
+.calib-detail p { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.calib-part { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.calib-replace, .calib-next { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.calib-replace .ico { color: var(--warning); flex: none; margin-top: 1px; }
+.calib-next .ico { flex: none; margin-top: 1px; }
+.calib-plate { display: grid; gap: 10px; padding: 12px; border: 1px solid color-mix(in srgb, var(--sec) 45%, var(--border-2)); border-radius: 12px; background: color-mix(in srgb, var(--sec) 6%, var(--surface-2)); }
+.calib-plate-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.calib-plate-head p { margin: 2px 0 0; font-size: 12px; }
+.calib-result { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.calib-result p { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.calib-result.done { gap: 4px; }
+.calib-done { display: flex; align-items: center; gap: 6px; color: var(--success); }
+.calib-empty { display: flex; align-items: flex-start; gap: 10px; padding: 16px; border: 1px dashed var(--border-2); border-radius: 12px; font-size: 13px; }
+.calib-empty p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; }
+.calib-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.calib-choices .btn.on { border-color: var(--sec); background: color-mix(in srgb, var(--sec) 16%, var(--surface-2)); color: var(--text); }
+.calib-save { display: grid; justify-items: start; gap: 6px; font-size: 12px; }
+.calib-what { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.calib-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 12.5px; }
+.calib-range label { display: inline-flex; align-items: center; gap: 6px; }
+.calib-range .input { width: 76px; }
+.calib-note .btn { margin-top: 6px; }
+.calib > p.faint { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.calib-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; font-size: 12.5px; }
+
+/* the slicer's support material line and a slot's settings chip */
+.support-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 11.5px; }
+.chip-btn { cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+.chip-btn .ico { width: 13px; height: 13px; }
+.chip-btn:hover { border-color: var(--sec); color: var(--text); }
+/* Move to the resin slicer: the plate's parts with the ones going ticked (print.js pickForResin) */
+.to-resin { display: grid; gap: 10px; }
+.to-resin-list { display: grid; gap: 4px; max-height: 320px; overflow: auto; padding: 2px; }
+.to-resin-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 10px; background: var(--surface-2); cursor: pointer; }
+.to-resin-row:hover { background: var(--surface-3); }
+.to-resin-row small { font-variant-numeric: tabular-nums; }
+.to-resin > .btn { justify-self: start; }

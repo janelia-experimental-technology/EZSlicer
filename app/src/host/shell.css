@@ -1,0 +1,21 @@
+/* EZSlicer's frame around jET Hangar's resin slicer: Hangar's own torn-off window (windows.css .solo-window),
+   with EZSlicer's name and icon in place of the jET logo, and the resin slicer's purple (--c-resin) as the
+   accent everywhere, as Hangar's Resin, Resins and Supports tabs have it. */
+/* (the attribute repeated: stronger than theme.css's :root[data-theme="dark"][data-dark="graphite"]) */
+:root[data-theme][data-theme][data-theme] {
+  --c-print: var(--c-resin);
+  --accent: var(--c-resin);
+}
+.ezslicer-mark { width: 22px; height: 22px; }
+.ezslicer-name { font-weight: 700; letter-spacing: 0.02em; margin-left: 8px; color: var(--c-resin); }
+:root.solo-window .ezslicer-name { display: inline; }
+.titlebar { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--c-resin) 55%, transparent); }
+.solo-title { flex: 1; }
+.solo-title svg { color: var(--c-resin); }
+.settings-mini { display: grid; gap: 14px; min-width: 360px; }
+.settings-mini label { display: grid; gap: 6px; }
+.settings-mini .hint { color: var(--text-3, #8b93a8); font-size: 12px; }
+.update-btn { margin-right: 6px; display: inline-flex; align-items: center; gap: 6px; }
+.update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.update-row .hint { margin: 0; }
+.update-notes { max-height: 220px; overflow: auto; white-space: pre-wrap; font: inherit; font-size: 12px; opacity: 0.85; margin: 0; }
