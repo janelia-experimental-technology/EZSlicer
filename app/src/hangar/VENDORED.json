@@ -1,7 +1,7 @@
 {
   "about": "jET Hangar’s 3D Print, copied by tools/sync-hangar.mjs. Don’t edit these files: change Hangar, then sync again.",
   "hangar": {
-    "repo": "https://github.com/goetschs/jETHangar.git",
+    "repo": "https://github.com/janelia-experimental-technology/jETHangar.git",
     "commit": "b12cd354898c4778ccc69327be02941788b42771",
     "dirty": false,
     "syncedAt": "2026-12-09T22:47:03.712Z"
