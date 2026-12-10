@@ -2,7 +2,7 @@
   "_comment": "The other jET projects Hangar is built on, each kept in its own repository. 'builtWith' is the version of that project this copy of Hangar was made and tested with: a tag, or a commit for code copied in between tags (then 'builtDate' is that commit's date). When a project tags something newer, its section's button in Hangar gets an update badge. After bringing Hangar up to a newer version, change builtWith here (and builtDate, for a commit). 'section' is the section whose button gets the badge ('sections' when several use it). 'how': copied = its code is inside Hangar; rewritten = Hangar has its own version of that app's screens; service = Hangar talks to it on jetliquid; installed = a separate program on the PC; engine = a program Hangar downloads and runs itself. The update feed is written by tools/update-feed on jetliquid (see its README) and read from <team folder>\\<feed>. 'api': the app's HTTP API that Hangar calls ('client': which of Hangar's clients, 'majors': the API major versions this Hangar speaks); an app that answers /api/version with another major gets a 'needs a newer Hangar' badge.",
   "feed": "jET Asset Loan\\Hangar\\updates.json",
   "hangar": {
-    "repo": "goetschs/jETHangar",
+    "repo": "janelia-experimental-technology/jETHangar",
     "branch": "main"
   },
   "integrations": [
